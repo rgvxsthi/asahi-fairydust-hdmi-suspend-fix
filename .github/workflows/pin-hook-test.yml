@@ -1,8 +1,10 @@
-name: Pin hook behaves
+name: Boot default and devicetree
 
 # Runs the kernel-install hook that asahi-fairydust-build.sh writes against a
-# fake /boot with stubbed grubby, rpm and update-m1n1. The hook is plain bash,
-# so an x86 runner exercises it fully; no Asahi machine or root is involved.
+# fake /boot with stubbed grubby, rpm and update-m1n1, then the build script's
+# and uninstaller's boot-default and devicetree code inside a private mount
+# namespace. It is all plain bash, so an x86 runner exercises it fully; no
+# Asahi machine is involved, and nothing touches the runner's own /boot.
 
 permissions:
   contents: read
@@ -11,12 +13,14 @@ on:
   push:
     paths:
       - 'asahi-fairydust-build.sh'
-      - 'tests/test-pin-hook.sh'
+      - 'asahi-fairydust-uninstall.sh'
+      - 'tests/**'
       - '.github/workflows/pin-hook-test.yml'
   pull_request:
     paths:
       - 'asahi-fairydust-build.sh'
-      - 'tests/test-pin-hook.sh'
+      - 'asahi-fairydust-uninstall.sh'
+      - 'tests/**'
       - '.github/workflows/pin-hook-test.yml'
   workflow_dispatch:
 
@@ -32,6 +36,12 @@ jobs:
           bash -n asahi-fairydust-build.sh
           bash -n asahi-fairydust-uninstall.sh
           bash -n tests/test-pin-hook.sh
+          bash -n tests/test-boot-flows.sh
 
       - name: Hook scenarios
         run: bash tests/test-pin-hook.sh asahi-fairydust-build.sh
+
+      - name: Build and uninstall flows
+        # Root only to enter a mount namespace; the tmpfs mounts it makes over
+        # /boot, /etc/kernel and /usr/lib/modules vanish with it.
+        run: sudo bash tests/test-boot-flows.sh .

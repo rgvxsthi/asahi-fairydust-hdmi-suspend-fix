@@ -166,6 +166,16 @@ preflight() {
         error "Do not run this script as root. Run as your normal user (sudo will be used when needed)."
     fi
 
+    # The suffix is matched as a regex by the boot-default hook and the
+    # uninstaller, which strip anything but letters, digits and underscores
+    # before matching. A suffix carrying anything else would build a kernel
+    # neither of them can ever recognise, and they would say nothing about it.
+    if [[ ! "$LOCALVERSION" =~ ^-[A-Za-z0-9_]+$ ]]; then
+        error "LOCALVERSION='$LOCALVERSION' must be a dash followed by letters, digits
+or underscores only (for example -hdmifix). Anything else builds a kernel the
+uninstaller and the boot-default hook cannot recognise as one of this repo's."
+    fi
+
     # Fedora and Asahi ALARM (Arch) take completely different paths: Fedora
     # builds the tree directly, ALARM goes through its linux-asahi PKGBUILD.
     detect_distro
@@ -1098,6 +1108,16 @@ point_dtb_at() {
     sudo ln -sfn "$1" /boot/dtb
 }
 
+DTB_SYNC_PENDING=0
+dtb_sync_on_exit() {
+    [[ "$DTB_SYNC_PENDING" == "1" ]] || return 0
+    echo ""
+    warn "Stopped before the boot default was settled. Putting m1n1's devicetree"
+    warn "back on the kernel GRUB boots by default..."
+    set +e
+    sync_devicetree_to_default
+}
+
 # --- Step 6: Update m1n1 Bootloader ---
 update_m1n1() {
     echo ""
@@ -1118,6 +1138,13 @@ did not land. Refusing to point /boot/dtb at it: update-m1n1 needs both."
     fi
     info "Pointing /boot/dtb at this kernel's own devicetree ($KVER)..."
     point_dtb_at "dtbs/$KVER"
+
+    # From here until the boot-default question has been answered, m1n1 carries
+    # a devicetree for a kernel GRUB may not boot. A build that stops in
+    # between -- Ctrl-C at a prompt, grub2-mkconfig failing under set -e --
+    # would leave it there, so an exit trap settles it on the way out.
+    DTB_SYNC_PENDING=1
+    trap 'dtb_sync_on_exit' EXIT
 
     if sudo update-m1n1 2>&1 | tee -a "$LOG_FILE"; then
         ok "m1n1 updated"
@@ -1152,6 +1179,8 @@ update_grub() {
 # the stock kernel's dtb-<version> as 10-devicetree.install would have it.
 sync_devicetree_to_default() {
     local def target
+
+    DTB_SYNC_PENDING=0
 
     command -v grubby >/dev/null 2>&1 || return 0
     [[ -L /boot/dtb ]] || return 0
@@ -1279,12 +1308,17 @@ PIN_HOOK_PATH="/etc/kernel/install.d/96-fairydust-pin-default.install"
 # after the owner was asked, and read by the hook; the hook never guesses.
 PIN_STATE_PATH="/etc/kernel/fairydust-pinned-kernel"
 
+# Never fatal: the build is done by the time this runs, and a record that
+# could not be written only means the hook pins nothing.
 record_pin() {
     if [[ -n "$1" ]]; then
-        printf '%s\n' "$1" | sudo tee "$PIN_STATE_PATH" >/dev/null
+        printf '%s\n' "$1" | sudo tee "$PIN_STATE_PATH" >/dev/null && return 0
     else
-        sudo rm -f "$PIN_STATE_PATH"
+        sudo rm -f "$PIN_STATE_PATH" && return 0
     fi
+    warn "Could not update $PIN_STATE_PATH. The boot-default hook reads it to"
+    warn "know which kernel to keep; until it is right, it may keep the wrong one."
+    return 0
 }
 
 # Written out with the suffix list this build actually used, so a machine built
@@ -1387,20 +1421,32 @@ is_ours "$KERNEL_VERSION" && exit 0
 # an older one. No record means no pin.
 PIN_STATE="/etc/kernel/fairydust-pinned-kernel"
 [[ -r "$PIN_STATE" ]] || exit 0
+
+# A record edited by hand can pick up a CR or stray spaces, none of which a
+# kernel name can contain. A record that still does not name a usable kernel
+# is said out loud: silently doing nothing would let dnf take the default with
+# no hint why.
+unusable() {
+    echo "fairydust: $PIN_STATE does not name a bootable kernel built by this" \
+         "repo ($1); the boot default is left to dnf" >&2
+    exit 0
+}
 pin="$(head -n1 "$PIN_STATE" 2>/dev/null)"
+pin="${pin//[[:space:]]/}"
+[[ -n "$pin" ]] || unusable "empty"
 # The KERNEL_VERSION check repeats the is_ours exit above on purpose. Both ask
 # rpm, inside a transaction that holds its lock, and the two answers are not
 # guaranteed to agree: a removal must never relink /boot/dtb to the tree of the
 # kernel being removed.
-[[ -n "$pin" && "$pin" != "$KERNEL_VERSION" ]] || exit 0
-is_ours "$pin" || exit 0
+[[ "$pin" != "$KERNEL_VERSION" ]] || exit 0
+is_ours "$pin" || unusable "$pin is not one of this repo's kernels"
 
 # Modules and an initramfs are both required: pinning a kernel missing either
 # hands the machine an unbootable default, which is a far worse outcome than
 # the stock kernel this hook exists to displace.
-[[ -e "/boot/vmlinuz-$pin"          ]] || exit 0
-[[ -d "/usr/lib/modules/$pin"       ]] || exit 0
-[[ -e "/boot/initramfs-$pin.img"    ]] || exit 0
+[[ -e "/boot/vmlinuz-$pin"          ]] || unusable "$pin has no /boot/vmlinuz"
+[[ -d "/usr/lib/modules/$pin"       ]] || unusable "$pin has no modules"
+[[ -e "/boot/initramfs-$pin.img"    ]] || unusable "$pin has no initramfs"
 
 now="$(grubby --default-kernel 2>/dev/null)"
 
@@ -1486,29 +1532,41 @@ offer_pin_hook() {
     # includes an upgrade.
     if [[ -e "$PIN_HOOK_PATH" ]]; then
         PIN_HOOK_INSTALLED="$PIN_HOOK_PATH"
+
+        # The record follows the default the owner just settled on, whatever
+        # happens to the hook file below. A record left naming the previous
+        # kernel would have the hook put that one back at the next dnf update.
+        if [[ "$current_ours" == "1" ]]; then
+            record_pin "$current"
+        else
+            record_pin ""
+        fi
+
         if [[ "${PIN_HOOK:-}" == "0" ]]; then
             info "PIN_HOOK=0, leaving the installed boot-default hook as it is"
-            return 0
-        fi
-        if write_pin_hook && sudo test -x "$PIN_HOOK_PATH"; then
+        elif write_pin_hook && sudo test -x "$PIN_HOOK_PATH"; then
             info "Refreshed the boot-default hook ($PIN_HOOK_PATH). After a stock"
             info "kernel update it also points /boot/dtb back at the pinned kernel's"
             info "devicetree and reruns update-m1n1."
         else
             warn "Could not refresh $PIN_HOOK_PATH; the copy already there still runs."
-            return 0
         fi
+
         if [[ "$current_ours" == "1" ]]; then
-            record_pin "$current"
             ok "The hook keeps $current as the boot default"
         else
-            record_pin ""
             info "GRUB boots ${current:-a stock kernel} by default, so the hook pins nothing."
         fi
         return 0
     fi
 
-    [[ "$current_ours" == "1" ]] || return 0
+    if [[ "$current_ours" != "1" ]]; then
+        if [[ "${PIN_HOOK:-}" == "1" ]]; then
+            info "PIN_HOOK=1, but GRUB boots ${current:-a stock kernel} by default, so there"
+            info "is no kernel of this repo's to keep. The hook was not installed."
+        fi
+        return 0
+    fi
 
     echo ""
     echo "  GRUB boots $current by default now."

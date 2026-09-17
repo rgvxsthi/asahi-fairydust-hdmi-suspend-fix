@@ -1259,45 +1259,66 @@ elif [[ ${#SELECTED_KVERS[@]} -gt 0 ]]; then
         esac
     fi
 
-    # The build script and the hook point /boot/dtb at a custom kernel's own
-    # /boot/dtbs/<kver>. If that kernel was just removed the link dangles, m1n1
-    # still carries a devicetree from a deleted build, and a bare update-m1n1
-    # cannot fix it: its broken-link fallback expects Fedora's dtb-<kver> name.
-    # 10-devicetree.install would only repair it at the next dnf kernel change.
-    dtb_now="$(readlink -f /boot/dtb 2>/dev/null || true)"
-    dtb_stale=0
+    # m1n1 carries one devicetree, and it should be the one for whatever GRUB
+    # boots by default now that the removal is finished. Two ways it ends up
+    # wrong here:
+    #   - /boot/dtb points at the tree of a kernel just removed. The link
+    #     dangles, and a bare update-m1n1 cannot recover: its broken-link
+    #     fallback only understands Fedora's dtb-<kver> name.
+    #   - A stock kernel was removed along the way. dnf's hooks relinked
+    #     /boot/dtb to the stock tree and rebuilt m1n1 before the default was
+    #     settled, so a kept custom default is left on the stock devicetree.
+    # Both are fixed the same way: point /boot/dtb at the default's own tree.
     if [[ -L /boot/dtb ]]; then
+        dtb_now="$(readlink -f /boot/dtb 2>/dev/null || true)"
+        dtb_stale=0
         for KVER in "${SELECTED_KVERS[@]}"; do
             [[ "$dtb_now" == "$(readlink -f "/boot/dtbs/$KVER")" ]] && dtb_stale=1
+            [[ "$dtb_now" == "$(readlink -f "/boot/dtb-$KVER")" ]] && dtb_stale=1
         done
-    fi
 
-    if [[ "$dtb_stale" == "1" ]]; then
-        # Follow whatever GRUB boots by default now that the entries are gone:
-        # a kept custom kernel's own tree, else the stock kernel's.
         def="$(sudo grubby --default-kernel 2>/dev/null || true)"
         def="${def##*/vmlinuz-}"
+        [[ "$def" == /* ]] && def=""
         target=""
-        if [[ -n "$def" && "$def" != /* ]] \
+        if [[ -n "$def" ]] \
             && compgen -G "/boot/dtbs/$def/apple/t6*.dtb" >/dev/null \
             && compgen -G "/boot/dtbs/$def/apple/t81*.dtb" >/dev/null; then
             target="dtbs/$def"
-        elif [[ -n "$def" && -d "/boot/dtb-$def" ]]; then
-            target="dtb-$def"
-        elif [[ -d "/boot/dtb-$RESTORE_KVER" ]]; then
-            target="dtb-$RESTORE_KVER"
+        else
+            case " ${KEPT_CUSTOM[*]} " in
+                *" $def "*)
+                    warn "$def is the boot default, but /boot/dtbs/$def lacks the"
+                    warn "t6* or t81* devicetrees update-m1n1 needs. m1n1 gets the stock"
+                    warn "kernel's devicetree instead, which has no fairydust nodes."
+                    ;;
+            esac
+            if [[ -n "$def" && -d "/boot/dtb-$def" ]]; then
+                target="dtb-$def"
+            elif [[ -d "/boot/dtb-$RESTORE_KVER" ]]; then
+                target="dtb-$RESTORE_KVER"
+            fi
         fi
 
-        if [[ -z "$target" ]] || ! sudo ln -sfn "$target" /boot/dtb; then
-            warn "/boot/dtb still points at a removed kernel's devicetree."
-            warn "Point it at a kept kernel and rerun update-m1n1, for example:"
-            warn "  sudo ln -sfn dtb-$RESTORE_KVER /boot/dtb && sudo update-m1n1"
+        if [[ -z "$target" ]]; then
+            if [[ "$dtb_stale" == "1" ]]; then
+                warn "/boot/dtb still points at a removed kernel's devicetree."
+                warn "Point it at a kept kernel and rerun update-m1n1, for example:"
+                warn "  sudo ln -sfn dtb-$RESTORE_KVER /boot/dtb && sudo update-m1n1"
+            else
+                info "m1n1 left as it is: no devicetree found for the default kernel."
+            fi
+        elif [[ "$dtb_stale" == "0" && "$dtb_now" == "$(readlink -f "/boot/$target")" ]]; then
+            info "m1n1 left as it is: ${KEPT_CUSTOM[*]} is still installed."
+        elif ! sudo ln -sfn "$target" /boot/dtb; then
+            warn "Could not point /boot/dtb at /boot/$target. Run:"
+            warn "  sudo ln -sfn $target /boot/dtb && sudo update-m1n1"
         elif sudo update-m1n1; then
             ok "m1n1 now carries the devicetree from /boot/$target"
         else
             warn "/boot/dtb now points at /boot/$target, but update-m1n1 failed,"
-            warn "so m1n1 still carries the removed kernel's devicetree. Once the"
-            warn "cause is fixed (an unmounted ESP is the usual one), run:"
+            warn "so m1n1 does not carry that devicetree yet. Once the cause is"
+            warn "fixed (an unmounted ESP is the usual one), run:"
             warn "  sudo update-m1n1"
         fi
     else
