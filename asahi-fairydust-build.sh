@@ -1244,12 +1244,19 @@ write_pin_hook() {
 #
 # Numbered 96 so it runs after 95-set-boot-entry.install, which is what
 # actually writes saved_entry. Running before it would be overwritten.
+#
+# It also runs after 10-devicetree.install and 15-update-m1n1.install. The
+# first repoints /boot/dtb at the stock kernel's devicetree on every add and
+# remove, and the second bakes that devicetree into m1n1. Left there, the
+# pinned kernel boots on a devicetree without fairydust's nodes, so this puts
+# the link back as well and runs update-m1n1 again.
 
 COMMAND="$1"
 KERNEL_VERSION="$2"
 
-# Only an install can take the default away.
-[[ "$COMMAND" == "add" ]] || exit 0
+# An install takes the default and the devicetree. A removal takes only the
+# devicetree: 10-devicetree.install relinks it to the newest stock kernel left.
+[[ "$COMMAND" == "add" || "$COMMAND" == "remove" ]] || exit 0
 command -v grubby >/dev/null 2>&1 || exit 0
 
 # Sanitised the same way the uninstaller sanitises it: this goes into an ERE,
@@ -1293,7 +1300,9 @@ is_ours() {
 
 # The kernel being installed is one of ours: it is already becoming the
 # default through the normal path, and re-pinning it here would be a no-op at
-# best and a fight with the build script's own prompt at worst.
+# best and a fight with the build script's own prompt at worst. The build
+# script points /boot/dtb at it itself. The kernel being removed is one of
+# ours: that is the uninstaller's business, not this hook's.
 is_ours "$KERNEL_VERSION" && exit 0
 
 # Newest by mtime, so a machine carrying two custom kernels pins the one built
@@ -1305,6 +1314,7 @@ newest=0
 for img in /boot/vmlinuz-*; do
     [[ -e "$img" ]] || continue
     k="${img#/boot/vmlinuz-}"
+    [[ "$k" == "$KERNEL_VERSION" ]] && continue
     is_ours "$k" || continue
     [[ -d "/usr/lib/modules/$k"    ]] || continue
     [[ -e "/boot/initramfs-$k.img" ]] || continue
@@ -1317,13 +1327,48 @@ done
 [[ -n "$pin" ]] || exit 0
 
 now="$(grubby --default-kernel 2>/dev/null)"
-[[ "$now" == "/boot/vmlinuz-$pin" ]] && exit 0
 
-if grubby --set-default="/boot/vmlinuz-$pin" >/dev/null 2>&1; then
-    echo "fairydust: kept $pin as the boot default (installed $KERNEL_VERSION)"
+if [[ "$COMMAND" == "add" && "$now" != "/boot/vmlinuz-$pin" ]]; then
+    if grubby --set-default="/boot/vmlinuz-$pin" >/dev/null 2>&1; then
+        echo "fairydust: kept $pin as the boot default (installed $KERNEL_VERSION)"
+    else
+        echo "fairydust: could not pin $pin as the boot default;" \
+             "$KERNEL_VERSION will boot instead" >&2
+    fi
+    now="$(grubby --default-kernel 2>/dev/null)"
+fi
+
+# The devicetree follows the default and nothing else. If a stock kernel is
+# the default -- the pin failed, or the owner chose it -- the stock devicetree
+# is the right one and stays.
+[[ "$now" == "/boot/vmlinuz-$pin" ]] || exit 0
+
+# update-m1n1 globs apple/t6*.dtb and apple/t81*.dtb out of the link. A link
+# to a tree without them builds m1n1 with no devicetree, and the machine does
+# not boot at all, so a missing tree leaves the stock link alone.
+dtbs="/boot/dtbs/$pin"
+compgen -G "$dtbs/apple/t[68]*.dtb" >/dev/null || exit 0
+command -v update-m1n1 >/dev/null 2>&1 || exit 0
+
+# No link at all means FirmwareDT=True in /etc/u-boot.conf, where
+# 10-devicetree.install removes it on purpose; a real directory is someone's
+# own arrangement. Neither is this hook's to replace.
+[[ -L /boot/dtb ]] || exit 0
+
+was="$(readlink /boot/dtb 2>/dev/null)"
+[[ "$was" == "$dtbs" ]] && exit 0
+
+ln -sfn "$dtbs" /boot/dtb || exit 0
+if timeout 120 update-m1n1 >/dev/null 2>&1; then
+    echo "fairydust: m1n1 now carries $pin's devicetree"
 else
-    echo "fairydust: could not pin $pin as the boot default;" \
-         "$KERNEL_VERSION will boot instead" >&2
+    # Put back the link update-m1n1 last succeeded with, so /boot/dtb keeps
+    # describing what m1n1 actually holds.
+    if [[ -n "$was" ]]; then
+        ln -sfn "$was" /boot/dtb
+    fi
+    echo "fairydust: update-m1n1 failed; m1n1 keeps the stock devicetree." \
+         "Rerun: sudo ln -sfn $dtbs /boot/dtb && sudo update-m1n1" >&2
 fi
 
 # Never fail the transaction. A kernel install that aborts in a hook is a much
@@ -1354,8 +1399,16 @@ offer_pin_hook() {
     [[ -n "$current" && "$current" != /* ]] || return 0
     [[ "$current" =~ (${LOCALVERSION#-}|hdmifix|fairydust|rgvx) ]] || return 0
 
+    # Already installed means the owner said yes once. Rewrite it, so a machine
+    # that took the hook before it learned about /boot/dtb gets that too; an
+    # old copy would keep pinning the kernel but leave m1n1 on the stock
+    # devicetree after every dnf update.
     if [[ -e "$PIN_HOOK_PATH" ]]; then
-        info "The boot-default hook is already installed ($PIN_HOOK_PATH)"
+        if write_pin_hook && sudo test -x "$PIN_HOOK_PATH"; then
+            info "The boot-default hook is installed and up to date ($PIN_HOOK_PATH)"
+        else
+            warn "Could not refresh $PIN_HOOK_PATH; the copy already there still runs."
+        fi
         PIN_HOOK_INSTALLED="$PIN_HOOK_PATH"
         return 0
     fi
@@ -1370,6 +1423,9 @@ offer_pin_hook() {
     echo ""
     echo "  A hook can put the default back after each stock kernel install:"
     echo "    $PIN_HOOK_PATH"
+    echo ""
+    echo "  It also points /boot/dtb back at this kernel's devicetree and reruns"
+    echo "  update-m1n1, since dnf moves that to the stock kernel as well."
     echo ""
     echo "  It only ever selects a kernel that has modules and an initramfs,"
     echo "  it never removes anything, and deleting the file undoes it."
