@@ -1082,6 +1082,22 @@ a build or install failure rather than a config one."
     ok "Kernel installed: $KVER"
 }
 
+# --- Devicetree helpers ---
+#
+# update-m1n1 runs `cat` on apple/t6*.dtb and apple/t81*.dtb under set -e, so
+# a tree missing either family fails it. A tree that passes this has both.
+dtb_tree_ok() {
+    compgen -G "$1/apple/t6*.dtb" >/dev/null &&
+        compgen -G "$1/apple/t81*.dtb" >/dev/null
+}
+
+# /boot/dtb is written relative, the way 10-devicetree.install writes it.
+# /boot is its own partition on Fedora Asahi Remix, and an absolute target
+# does not resolve from that partition's root.
+point_dtb_at() {
+    sudo ln -sfn "$1" /boot/dtb
+}
+
 # --- Step 6: Update m1n1 Bootloader ---
 update_m1n1() {
     echo ""
@@ -1094,13 +1110,14 @@ update_m1n1() {
     # update-m1n1 bakes whatever /boot/dtb points at into m1n1's boot stage.
     # Fedora's 10-devicetree.install repoints it at every stock kernel dnf
     # installs, so left alone this kernel boots with a stock devicetree that
-    # lacks fairydust's nodes. From upstream 63d154a.
-    if [[ ! -d "/boot/dtbs/$KVER/apple" ]]; then
-        error "/boot/dtbs/$KVER/apple is missing, so dtbs_install did not land.
-Refusing to point /boot/dtb at it: m1n1 would be built with no devicetree."
+    # lacks fairydust's nodes. From upstream 63d154a. Whether it stays here is
+    # settled after the boot-default question, by sync_devicetree_to_default.
+    if ! dtb_tree_ok "/boot/dtbs/$KVER"; then
+        error "/boot/dtbs/$KVER/apple has no t6*.dtb or no t81*.dtb, so dtbs_install
+did not land. Refusing to point /boot/dtb at it: update-m1n1 needs both."
     fi
     info "Pointing /boot/dtb at this kernel's own devicetree ($KVER)..."
-    sudo ln -sfn "/boot/dtbs/$KVER" /boot/dtb
+    point_dtb_at "dtbs/$KVER"
 
     if sudo update-m1n1 2>&1 | tee -a "$LOG_FILE"; then
         ok "m1n1 updated"
@@ -1122,7 +1139,46 @@ update_grub() {
 
     offer_notch_arg
     offer_default_kernel
+    sync_devicetree_to_default
     offer_pin_hook
+}
+
+# --- Keep m1n1's devicetree on the kernel GRUB boots by default ---
+#
+# m1n1 carries one devicetree for every kernel in the GRUB menu, so it should
+# be the default kernel's. Step 6 put this build's there before anyone was
+# asked whether to boot it. If the answer was no, the default is still some
+# other kernel and its devicetree goes back: a custom kernel's own tree, or
+# the stock kernel's dtb-<version> as 10-devicetree.install would have it.
+sync_devicetree_to_default() {
+    local def target
+
+    command -v grubby >/dev/null 2>&1 || return 0
+    [[ -L /boot/dtb ]] || return 0
+
+    def="$(sudo grubby --default-kernel 2>/dev/null || true)"
+    def="${def##*/vmlinuz-}"
+    [[ -n "$def" && "$def" != /* ]] || return 0
+
+    if dtb_tree_ok "/boot/dtbs/$def"; then
+        target="dtbs/$def"
+    elif [[ -d "/boot/dtb-$def" ]]; then
+        target="dtb-$def"
+    else
+        warn "No devicetree found for the default kernel $def; /boot/dtb left as it is."
+        return 0
+    fi
+
+    [[ "$(readlink -f /boot/dtb)" == "$(readlink -f "/boot/$target")" ]] && return 0
+
+    info "Pointing /boot/dtb at the default kernel's devicetree ($def)..."
+    point_dtb_at "$target"
+    if sudo update-m1n1 2>&1 | tee -a "$LOG_FILE"; then
+        ok "m1n1 carries $def's devicetree"
+    else
+        warn "update-m1n1 failed. Run it again once the cause is fixed:"
+        warn "  sudo update-m1n1"
+    fi
 }
 
 # --- Boot the kernel we just built by default? ---
@@ -1219,6 +1275,17 @@ offer_default_kernel() {
 #   PIN_HOOK=1   install the hook without asking
 #   PIN_HOOK=0   do not install it, without asking
 PIN_HOOK_PATH="/etc/kernel/install.d/96-fairydust-pin-default.install"
+# The kernel the hook keeps. Written here, from the boot default as it stands
+# after the owner was asked, and read by the hook; the hook never guesses.
+PIN_STATE_PATH="/etc/kernel/fairydust-pinned-kernel"
+
+record_pin() {
+    if [[ -n "$1" ]]; then
+        printf '%s\n' "$1" | sudo tee "$PIN_STATE_PATH" >/dev/null
+    else
+        sudo rm -f "$PIN_STATE_PATH"
+    fi
+}
 
 # Written out with the suffix list this build actually used, so a machine built
 # with LOCALVERSION=-something-else pins the right kernel. Everything else is
@@ -1227,10 +1294,19 @@ write_pin_hook() {
     local tmp suffixes
     tmp="$(mktemp)" || return 1
 
-    # The uninstaller's list, plus whatever LOCALVERSION is set to now. Sorted
-    # and de-duplicated so the common case does not repeat -hdmifix.
-    suffixes="$(printf '%s\n' "$LOCALVERSION" -hdmifix -fairydust -rgvx \
-        | grep -v '^$' | sort -u | paste -sd' ')"
+    # The uninstaller's list, plus whatever LOCALVERSION is set to now, plus
+    # whatever an installed copy already carries: a rebuild with a different
+    # LOCALVERSION must not stop the hook recognising a kernel built earlier.
+    # Sorted and de-duplicated so the common case does not repeat -hdmifix,
+    # and limited to kernel-name characters so none of them can break the sed
+    # below.
+    local existing=""
+    if [[ -e "$PIN_HOOK_PATH" ]]; then
+        existing="$(sudo sed -n 's/^KERNEL_SUFFIXES="\(.*\)"$/\1/p' "$PIN_HOOK_PATH" 2>/dev/null || true)"
+    fi
+    # shellcheck disable=SC2086  # $existing is a space-separated list
+    suffixes="$(printf '%s\n' "$LOCALVERSION" -hdmifix -fairydust -rgvx $existing \
+        | grep -E '^[A-Za-z0-9_.+-]+$' | sort -u | paste -sd' ')"
 
     cat > "$tmp" <<'HOOK'
 #!/usr/bin/bash
@@ -1260,10 +1336,10 @@ KERNEL_VERSION="$2"
 command -v grubby >/dev/null 2>&1 || exit 0
 
 # Sanitised the same way the uninstaller sanitises it: this goes into an ERE,
-# and a suffix carrying regex metacharacters would match far more than it
-# should. '+' is stripped too -- it is legal in a kernel name but means "one
-# or more" in an ERE, so LOCALVERSION=-a+ would otherwise match any kernel
-# name containing an 'a'.
+# and a suffix carrying regex metacharacters would be read as regex. That keeps
+# the pattern literal; it does not keep it narrow. A short suffix still matches
+# any name containing it, which is why is_ours also requires that no package
+# owns the kernel.
 KERNEL_SUFFIXES="@@SUFFIXES@@"
 KVER_PATTERN="$(printf '%s\n' $KERNEL_SUFFIXES \
     | sed 's/^-//; s/[^A-Za-z0-9_]//g' \
@@ -1300,31 +1376,31 @@ is_ours() {
 
 # The kernel being installed is one of ours: it is already becoming the
 # default through the normal path, and re-pinning it here would be a no-op at
-# best and a fight with the build script's own prompt at worst. The build
-# script points /boot/dtb at it itself. The kernel being removed is one of
-# ours: that is the uninstaller's business, not this hook's.
+# best and a fight with the build script's own prompt at worst. The kernel
+# being removed is one of ours: that is the uninstaller's business.
 is_ours "$KERNEL_VERSION" && exit 0
 
-# Newest by mtime, so a machine carrying two custom kernels pins the one built
-# last. Modules and an initramfs are both required: pinning a kernel missing
-# either hands the machine an unbootable default, which is a far worse outcome
-# than the stock kernel this hook exists to displace.
-pin=""
-newest=0
-for img in /boot/vmlinuz-*; do
-    [[ -e "$img" ]] || continue
-    k="${img#/boot/vmlinuz-}"
-    [[ "$k" == "$KERNEL_VERSION" ]] && continue
-    is_ours "$k" || continue
-    [[ -d "/usr/lib/modules/$k"    ]] || continue
-    [[ -e "/boot/initramfs-$k.img" ]] || continue
-    t="$(stat -c %Y "$img" 2>/dev/null)" || continue
-    if (( t > newest )); then
-        newest="$t"
-        pin="$k"
-    fi
-done
-[[ -n "$pin" ]] || exit 0
+# Which kernel to keep is not guessed. The build script records the one its
+# owner left as the boot default when this hook was installed or refreshed.
+# Picking the newest custom kernel instead overrode an owner who had declined
+# to boot a fresh build, and an rpm query that timed out could make it pick
+# an older one. No record means no pin.
+PIN_STATE="/etc/kernel/fairydust-pinned-kernel"
+[[ -r "$PIN_STATE" ]] || exit 0
+pin="$(head -n1 "$PIN_STATE" 2>/dev/null)"
+# The KERNEL_VERSION check repeats the is_ours exit above on purpose. Both ask
+# rpm, inside a transaction that holds its lock, and the two answers are not
+# guaranteed to agree: a removal must never relink /boot/dtb to the tree of the
+# kernel being removed.
+[[ -n "$pin" && "$pin" != "$KERNEL_VERSION" ]] || exit 0
+is_ours "$pin" || exit 0
+
+# Modules and an initramfs are both required: pinning a kernel missing either
+# hands the machine an unbootable default, which is a far worse outcome than
+# the stock kernel this hook exists to displace.
+[[ -e "/boot/vmlinuz-$pin"          ]] || exit 0
+[[ -d "/usr/lib/modules/$pin"       ]] || exit 0
+[[ -e "/boot/initramfs-$pin.img"    ]] || exit 0
 
 now="$(grubby --default-kernel 2>/dev/null)"
 
@@ -1339,15 +1415,15 @@ if [[ "$COMMAND" == "add" && "$now" != "/boot/vmlinuz-$pin" ]]; then
 fi
 
 # The devicetree follows the default and nothing else. If a stock kernel is
-# the default -- the pin failed, or the owner chose it -- the stock devicetree
-# is the right one and stays.
+# the default -- the pin failed, or it was chosen by hand -- the stock
+# devicetree 10-devicetree.install linked is the right one and stays.
 [[ "$now" == "/boot/vmlinuz-$pin" ]] || exit 0
 
-# update-m1n1 globs apple/t6*.dtb and apple/t81*.dtb out of the link. A link
-# to a tree without them builds m1n1 with no devicetree, and the machine does
-# not boot at all, so a missing tree leaves the stock link alone.
-dtbs="/boot/dtbs/$pin"
-compgen -G "$dtbs/apple/t[68]*.dtb" >/dev/null || exit 0
+# update-m1n1 runs `cat` on apple/t6*.dtb and apple/t81*.dtb under set -e. A
+# tree missing either family fails it, and one missing both would build m1n1
+# with no devicetree, so anything short of both leaves the stock link alone.
+compgen -G "/boot/dtbs/$pin/apple/t6*.dtb"  >/dev/null || exit 0
+compgen -G "/boot/dtbs/$pin/apple/t81*.dtb" >/dev/null || exit 0
 command -v update-m1n1 >/dev/null 2>&1 || exit 0
 
 # No link at all means FirmwareDT=True in /etc/u-boot.conf, where
@@ -1355,20 +1431,21 @@ command -v update-m1n1 >/dev/null 2>&1 || exit 0
 # own arrangement. Neither is this hook's to replace.
 [[ -L /boot/dtb ]] || exit 0
 
-was="$(readlink /boot/dtb 2>/dev/null)"
-[[ "$was" == "$dtbs" ]] && exit 0
+# Compared by where they resolve, not by link text, so an absolute and a
+# relative link to the same tree do not cost an m1n1 rewrite.
+[[ "$(readlink -f /boot/dtb)" == "$(readlink -f "/boot/dtbs/$pin")" ]] && exit 0
 
-ln -sfn "$dtbs" /boot/dtb || exit 0
+# Relative, as 10-devicetree.install writes it: /boot is its own partition.
+was="$(readlink /boot/dtb 2>/dev/null)"
+ln -sfn "dtbs/$pin" /boot/dtb || exit 0
 if timeout 120 update-m1n1 >/dev/null 2>&1; then
     echo "fairydust: m1n1 now carries $pin's devicetree"
 else
     # Put back the link update-m1n1 last succeeded with, so /boot/dtb keeps
     # describing what m1n1 actually holds.
-    if [[ -n "$was" ]]; then
-        ln -sfn "$was" /boot/dtb
-    fi
+    [[ -n "$was" ]] && ln -sfn "$was" /boot/dtb
     echo "fairydust: update-m1n1 failed; m1n1 keeps the stock devicetree." \
-         "Rerun: sudo ln -sfn $dtbs /boot/dtb && sudo update-m1n1" >&2
+         "Rerun: sudo ln -sfn dtbs/$pin /boot/dtb && sudo update-m1n1" >&2
 fi
 
 # Never fail the transaction. A kernel install that aborts in a hook is a much
@@ -1394,24 +1471,44 @@ offer_pin_hook() {
 
     # Only worth offering when one of ours is the default. If the user kept a
     # stock kernel as the default there is nothing for dnf to take away.
+    local current_ours=0
     current="$(sudo grubby --default-kernel 2>/dev/null || true)"
     current="${current##*/vmlinuz-}"
-    [[ -n "$current" && "$current" != /* ]] || return 0
-    [[ "$current" =~ (${LOCALVERSION#-}|hdmifix|fairydust|rgvx) ]] || return 0
+    [[ -n "$current" && "$current" != /* ]] || current=""
+    if [[ -n "$current" && "$current" =~ (${LOCALVERSION#-}|hdmifix|fairydust|rgvx) ]]; then
+        current_ours=1
+    fi
 
     # Already installed means the owner said yes once. Rewrite it, so a machine
     # that took the hook before it learned about /boot/dtb gets that too; an
     # old copy would keep pinning the kernel but leave m1n1 on the stock
-    # devicetree after every dnf update.
+    # devicetree after every dnf update. PIN_HOOK=0 means hands off, and that
+    # includes an upgrade.
     if [[ -e "$PIN_HOOK_PATH" ]]; then
+        PIN_HOOK_INSTALLED="$PIN_HOOK_PATH"
+        if [[ "${PIN_HOOK:-}" == "0" ]]; then
+            info "PIN_HOOK=0, leaving the installed boot-default hook as it is"
+            return 0
+        fi
         if write_pin_hook && sudo test -x "$PIN_HOOK_PATH"; then
-            info "The boot-default hook is installed and up to date ($PIN_HOOK_PATH)"
+            info "Refreshed the boot-default hook ($PIN_HOOK_PATH). After a stock"
+            info "kernel update it also points /boot/dtb back at the pinned kernel's"
+            info "devicetree and reruns update-m1n1."
         else
             warn "Could not refresh $PIN_HOOK_PATH; the copy already there still runs."
+            return 0
         fi
-        PIN_HOOK_INSTALLED="$PIN_HOOK_PATH"
+        if [[ "$current_ours" == "1" ]]; then
+            record_pin "$current"
+            ok "The hook keeps $current as the boot default"
+        else
+            record_pin ""
+            info "GRUB boots ${current:-a stock kernel} by default, so the hook pins nothing."
+        fi
         return 0
     fi
+
+    [[ "$current_ours" == "1" ]] || return 0
 
     echo ""
     echo "  GRUB boots $current by default now."
@@ -1463,6 +1560,7 @@ offer_pin_hook() {
     # fails silently at exactly the moment it is needed.
     if sudo test -x "$PIN_HOOK_PATH"; then
         PIN_HOOK_INSTALLED="$PIN_HOOK_PATH"
+        record_pin "$current"
         ok "Boot default will be restored after each stock kernel update"
     else
         warn "Wrote $PIN_HOOK_PATH but it is not executable. It will not run."

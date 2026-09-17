@@ -900,6 +900,8 @@ if [[ "$FULL_REMOVAL" == "1" ]]; then
         sudo rm -f /etc/kernel/install.d/96-fairydust-pin-default.install
         ok "Removed the boot-default kernel-install hook"
     fi
+    # The record of which kernel that hook keeps. Meaningless without it.
+    sudo rm -f /etc/kernel/fairydust-pinned-kernel
 
     # The three blocks below clean up files this script's own builder never
     # creates. They come from the upstream fork's older script, which did
@@ -1242,7 +1244,65 @@ if [[ "$FULL_REMOVAL" == "1" ]]; then
         warn "(an unmounted ESP is the usual one)."
     fi
 elif [[ ${#SELECTED_KVERS[@]} -gt 0 ]]; then
-    info "m1n1 left as it is: ${KEPT_CUSTOM[*]} is still installed."
+    # A kernel that is gone cannot stay pinned. Forgetting it makes the hook
+    # pin nothing until the build script records a choice again, which beats
+    # guessing which of the kept kernels the owner wants.
+    pin_state=/etc/kernel/fairydust-pinned-kernel
+    if [[ -r "$pin_state" ]]; then
+        pinned="$(head -n1 "$pin_state" 2>/dev/null || true)"
+        case " ${SELECTED_KVERS[*]} " in
+            *" $pinned "*)
+                sudo rm -f "$pin_state"
+                info "Forgot $pinned as the kernel to keep after dnf updates."
+                info "Rerun the build script to choose one again."
+                ;;
+        esac
+    fi
+
+    # The build script and the hook point /boot/dtb at a custom kernel's own
+    # /boot/dtbs/<kver>. If that kernel was just removed the link dangles, m1n1
+    # still carries a devicetree from a deleted build, and a bare update-m1n1
+    # cannot fix it: its broken-link fallback expects Fedora's dtb-<kver> name.
+    # 10-devicetree.install would only repair it at the next dnf kernel change.
+    dtb_now="$(readlink -f /boot/dtb 2>/dev/null || true)"
+    dtb_stale=0
+    if [[ -L /boot/dtb ]]; then
+        for KVER in "${SELECTED_KVERS[@]}"; do
+            [[ "$dtb_now" == "$(readlink -f "/boot/dtbs/$KVER")" ]] && dtb_stale=1
+        done
+    fi
+
+    if [[ "$dtb_stale" == "1" ]]; then
+        # Follow whatever GRUB boots by default now that the entries are gone:
+        # a kept custom kernel's own tree, else the stock kernel's.
+        def="$(sudo grubby --default-kernel 2>/dev/null || true)"
+        def="${def##*/vmlinuz-}"
+        target=""
+        if [[ -n "$def" && "$def" != /* ]] \
+            && compgen -G "/boot/dtbs/$def/apple/t6*.dtb" >/dev/null \
+            && compgen -G "/boot/dtbs/$def/apple/t81*.dtb" >/dev/null; then
+            target="dtbs/$def"
+        elif [[ -n "$def" && -d "/boot/dtb-$def" ]]; then
+            target="dtb-$def"
+        elif [[ -d "/boot/dtb-$RESTORE_KVER" ]]; then
+            target="dtb-$RESTORE_KVER"
+        fi
+
+        if [[ -z "$target" ]] || ! sudo ln -sfn "$target" /boot/dtb; then
+            warn "/boot/dtb still points at a removed kernel's devicetree."
+            warn "Point it at a kept kernel and rerun update-m1n1, for example:"
+            warn "  sudo ln -sfn dtb-$RESTORE_KVER /boot/dtb && sudo update-m1n1"
+        elif sudo update-m1n1; then
+            ok "m1n1 now carries the devicetree from /boot/$target"
+        else
+            warn "/boot/dtb now points at /boot/$target, but update-m1n1 failed,"
+            warn "so m1n1 still carries the removed kernel's devicetree. Once the"
+            warn "cause is fixed (an unmounted ESP is the usual one), run:"
+            warn "  sudo update-m1n1"
+        fi
+    else
+        info "m1n1 left as it is: ${KEPT_CUSTOM[*]} is still installed."
+    fi
 fi
 
 # --- Build leftovers ---

@@ -1,0 +1,37 @@
+name: Pin hook behaves
+
+# Runs the kernel-install hook that asahi-fairydust-build.sh writes against a
+# fake /boot with stubbed grubby, rpm and update-m1n1. The hook is plain bash,
+# so an x86 runner exercises it fully; no Asahi machine or root is involved.
+
+permissions:
+  contents: read
+
+on:
+  push:
+    paths:
+      - 'asahi-fairydust-build.sh'
+      - 'tests/test-pin-hook.sh'
+      - '.github/workflows/pin-hook-test.yml'
+  pull_request:
+    paths:
+      - 'asahi-fairydust-build.sh'
+      - 'tests/test-pin-hook.sh'
+      - '.github/workflows/pin-hook-test.yml'
+  workflow_dispatch:
+
+jobs:
+  pin-hook:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Syntax
+        run: |
+          bash -n asahi-fairydust-build.sh
+          bash -n asahi-fairydust-uninstall.sh
+          bash -n tests/test-pin-hook.sh
+
+      - name: Hook scenarios
+        run: bash tests/test-pin-hook.sh asahi-fairydust-build.sh
