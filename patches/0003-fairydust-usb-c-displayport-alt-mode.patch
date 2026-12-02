@@ -3,21 +3,28 @@ Subject: [PATCH] fairydust: USB-C DisplayPort alt mode (11 commits)
 X-Summary: USB-C DisplayPort output (the fairydust work)
 X-Who-Needs-It: Only needed if your kernel is built from the release branch. Redundant on the fairydust branch, where it is detected and skipped.
 
-Squashed range asahi-7.1.12-1..fairydust from AsahiLinux/linux, which is
-exactly the delta between the release tag and the fairydust branch:
-11 commits, 0 behind.
+Squashed from the range asahi-7.3.6-1..fairydust in AsahiLinux/linux,
+limited to arch/arm64/boot/dts and drivers/usb/typec. The range is 13
+commits ahead and 0 behind; these are the 11 that make up the USB-C
+DisplayPort work:
 
-  9b65351d usb: typec: tipd: Track data_status changes for CD321x
-  d02d57a6 usb: typec: tipd: HACK: Use drm oob hotplug event
-  8b222e1e arm64: dts: apple: t8103: Add dp-altmode dts hacks
-  ebbd5c7f HACK: arm64: dts: apple: t8103: Mark ps_atc1_common as always on
-  f216a6e7 arm64: dts: apple: t8112: Add dp-altmode dts hacks
-  1069f56d HACK: arm64: dts: apple: t8112: Mark ps_atc1_common as always on
-  c2bd5218 arm64: dts: apple: t60xx: j[34]1[46]: Add dp-altmode hacks
-  681a8a38 HACK: arm64: dts: apple: t60xx: j[34]1[46]: Mark ps_atc1_common as always on
-  43f070b6 arm64: dts: apple: t60xx: j[34]75: Add dp-altmode hacks
-  d3d85a8e HACK: arm64: dts: apple: t60xx: j[34]75: Mark ps_atc1_common as always on
-  b8810ad6 arm64: dts: apple: t6020-j474s: Add dp-altmode hacks
+  7210f74f usb: typec: tipd: Track data_status changes for CD321x
+  2b4c118e usb: typec: tipd: HACK: Use drm oob hotplug event
+  d5b2875c arm64: dts: apple: t8103: Add dp-altmode dts hacks
+  2f3255cc arm64: dts: apple: t8112: Add dp-altmode dts hacks
+  595412e2 arm64: dts: apple: t60xx: j[34]1[46]: Add dp-altmode hacks
+  fb8ce957 arm64: dts: apple: t60xx: j[34]75: Add dp-altmode hacks
+  5a75b6bf arm64: dts: apple: t6020-j474s: Add dp-altmode hacks
+  d4ac89f0 HACK: arm64: dts: apple: t8103: Mark ps_atc1_common as always on
+  54df3e07 HACK: arm64: dts: apple: t8112: Mark ps_atc1_common as always on
+  9eb6c4ad HACK: arm64: dts: apple: t60xx: j[34]1[46]: Mark ps_atc1_common as always on
+  9a061483 HACK: arm64: dts: apple: t60xx: j[34]75: Mark ps_atc1_common as always on
+
+The other two commits in the range only touch
+arch/arm64/configs/asahi.config (HID_APPLE_ACTUATOR, and USB4 =m to =y).
+They are unrelated to DisplayPort and this build takes its config from
+/boot rather than that file, so they are left out. Leaving them out is
+also what lets this apply to asahi-wip.
 
 This exists so distributions that build the release branch, such as Asahi
 ALARM's linux-asahi, can get USB-C DisplayPort output without switching
@@ -27,8 +34,12 @@ The base is the release TAG rather than the release BRANCH. The two are
 not interchangeable: the asahi branch trails fairydust by whole stable
 releases at times, and a range taken from the branch then carries every
 unrelated change in between. When this was regenerated, asahi was on
-7.1.9 and fairydust on 7.1.12, and asahi..fairydust was 851 files where
-the real delta is 16.
+7.3.4 and fairydust on 7.3.6, and asahi..fairydust was 2790 files where
+the real delta is 17.
+
+Applies cleanly to asahi (7.3.4), asahi-wip (7.3.6) and the
+asahi-7.3.6-1 tag, and is detected as already present on fairydust. On
+7.3.6 the tipd driver and all Apple devicetrees build (arm64, clang).
 
 Upstream marks several of these commits HACK, and the fairydust branch is
 explicitly experimental. In particular the ps_atc1_common power domain is
@@ -36,10 +47,29 @@ forced always-on, which has battery implications on a laptop. Only one
 USB-C port drives a display.
 
 Not authored here. Provenance:
-https://github.com/AsahiLinux/linux/compare/asahi-7.1.12-1...fairydust
+https://github.com/AsahiLinux/linux/compare/asahi-7.3.6-1...fairydust
 ---
+ arch/arm64/boot/dts/apple/t6001-j375c.dts     |  2 +
+ arch/arm64/boot/dts/apple/t6002-j375d.dts     |  2 +
+ .../arm64/boot/dts/apple/t600x-j314-j316.dtsi | 55 +++++++++++++++++-
+ arch/arm64/boot/dts/apple/t600x-j375.dtsi     | 52 +++++++++++++++++
+ arch/arm64/boot/dts/apple/t6020-j474s.dts     |  7 +++
+ arch/arm64/boot/dts/apple/t6021-j475c.dts     |  7 +++
+ arch/arm64/boot/dts/apple/t6022-j475d.dts     |  2 +
+ arch/arm64/boot/dts/apple/t6022-jxxxd.dtsi    |  5 ++
+ .../arm64/boot/dts/apple/t602x-j414-j416.dtsi |  5 +-
+ arch/arm64/boot/dts/apple/t8103-jxxx.dtsi     | 51 ++++++++++++++++
+ arch/arm64/boot/dts/apple/t8112-j413.dts      |  2 +
+ arch/arm64/boot/dts/apple/t8112-j415.dts      |  2 +
+ arch/arm64/boot/dts/apple/t8112-j473.dts      | 49 +++++++++++++++-
+ arch/arm64/boot/dts/apple/t8112-j493.dts      |  2 +
+ arch/arm64/boot/dts/apple/t8112-jxxx.dtsi     | 58 +++++++++++++++++++
+ drivers/usb/typec/tipd/core.c                 | 20 +++++++
+ drivers/usb/typec/tipd/tps6598x.h             |  3 +
+ 17 files changed, 321 insertions(+), 3 deletions(-)
+
 diff --git a/arch/arm64/boot/dts/apple/t6001-j375c.dts b/arch/arm64/boot/dts/apple/t6001-j375c.dts
-index f3f98f03800908..844bee0c4fdf39 100644
+index f3f98f03800..844bee0c4fd 100644
 --- a/arch/arm64/boot/dts/apple/t6001-j375c.dts
 +++ b/arch/arm64/boot/dts/apple/t6001-j375c.dts
 @@ -9,6 +9,8 @@
@@ -52,7 +82,7 @@ index f3f98f03800908..844bee0c4fdf39 100644
  #include "t600x-j375.dtsi"
  
 diff --git a/arch/arm64/boot/dts/apple/t6002-j375d.dts b/arch/arm64/boot/dts/apple/t6002-j375d.dts
-index 5cf30cd162b679..1eedbfecfc38fe 100644
+index 885744417f0..2cf81d6b4ca 100644
 --- a/arch/arm64/boot/dts/apple/t6002-j375d.dts
 +++ b/arch/arm64/boot/dts/apple/t6002-j375d.dts
 @@ -9,6 +9,8 @@
@@ -65,7 +95,7 @@ index 5cf30cd162b679..1eedbfecfc38fe 100644
  #include "t600x-j375.dtsi"
  
 diff --git a/arch/arm64/boot/dts/apple/t600x-j314-j316.dtsi b/arch/arm64/boot/dts/apple/t600x-j314-j316.dtsi
-index ec6d9e2bec86c3..2284cb70ec5d4d 100644
+index 028f4469009..9747d2cd29b 100644
 --- a/arch/arm64/boot/dts/apple/t600x-j314-j316.dtsi
 +++ b/arch/arm64/boot/dts/apple/t600x-j314-j316.dtsi
 @@ -9,6 +9,8 @@
@@ -86,8 +116,20 @@ index ec6d9e2bec86c3..2284cb70ec5d4d 100644
 +#endif
  		disp0 = &display;
  		disp0_piodma = &disp0_piodma;
- 		serial0 = &serial0;
-@@ -186,6 +191,11 @@
+ 		disp0-piodma = &disp0_piodma;
+@@ -91,7 +96,10 @@
+ 
+ &display {
+ 	iommus = <&disp0_dart 0 0x0 0x0 0x0 0xfc000000>,
+-		<&dispext0_dart 0 0x0 0x0 0x0 0xfc000000>;
++#ifdef ENABLE_DCPEXT_TYPEC
++		 <&dispext1_dart 0 0x0 0x0 0x0 0xfc000000>,
++#endif
++		 <&dispext0_dart 0 0x0 0x0 0x0 0xfc000000>;
+ };
+ 
+ &dispext0_dart {
+@@ -201,6 +209,11 @@
  			power-role = "dual";
  			data-role = "dual";
  
@@ -99,15 +141,11 @@ index ec6d9e2bec86c3..2284cb70ec5d4d 100644
  			ports {
  				#address-cells = <1>;
  				#size-cells = <0>;
-@@ -247,6 +257,50 @@
+@@ -262,6 +275,46 @@
  	};
  };
  
 +#ifdef ENABLE_DCPEXT_TYPEC
-+
-+&display {
-+	iommus = <&disp0_dart 0>, <&dispext0_dart 0>, <&dispext1_dart 0>;
-+};
 +
 +&dispext1_dart {
 +	status = "okay";
@@ -151,12 +189,12 @@ index ec6d9e2bec86c3..2284cb70ec5d4d 100644
  	status = "okay";
  
 diff --git a/arch/arm64/boot/dts/apple/t600x-j375.dtsi b/arch/arm64/boot/dts/apple/t600x-j375.dtsi
-index ce339c0855bc98..03b335d0cc53b2 100644
+index 2cdd2e2fb51..6c379675cbc 100644
 --- a/arch/arm64/boot/dts/apple/t600x-j375.dtsi
 +++ b/arch/arm64/boot/dts/apple/t600x-j375.dtsi
-@@ -23,6 +23,9 @@
- 		disp0 = &display;
+@@ -24,6 +24,9 @@
  		disp0_piodma = &disp0_piodma;
+ 		disp0-piodma = &disp0_piodma;
  		#endif
 +#ifdef ENABLE_DCPEXT_TYPEC
 +		dcpext1 = &dcpext1;
@@ -164,7 +202,7 @@ index ce339c0855bc98..03b335d0cc53b2 100644
  		ethernet0 = &ethernet0;
  		serial0 = &serial0;
  		sio = &sio;
-@@ -111,6 +114,11 @@
+@@ -129,6 +132,11 @@
  			power-role = "dual";
  			data-role = "dual";
  
@@ -176,13 +214,14 @@ index ce339c0855bc98..03b335d0cc53b2 100644
  			ports {
  				#address-cells = <1>;
  				#size-cells = <0>;
-@@ -195,6 +203,49 @@
+@@ -213,6 +221,50 @@
  	};
  };
  
 +#ifdef ENABLE_DCPEXT_TYPEC
 +&display {
-+	iommus = <&disp0_dart 0>, <&dispext1_dart 0>;
++	iommus = <&disp0_dart 0 0x0 0x0 0x0 0xfc000000>,
++		 <&dispext1_dart 0 0x0 0x0 0x0 0xfc000000>;
 +};
 +
 +&dispext1_dart {
@@ -227,7 +266,7 @@ index ce339c0855bc98..03b335d0cc53b2 100644
  &dwc3_0 {
  	ports {
 diff --git a/arch/arm64/boot/dts/apple/t6020-j474s.dts b/arch/arm64/boot/dts/apple/t6020-j474s.dts
-index 12dfe9693502ad..cfe7f8ac730641 100644
+index 936bd4210a8..60942121218 100644
 --- a/arch/arm64/boot/dts/apple/t6020-j474s.dts
 +++ b/arch/arm64/boot/dts/apple/t6020-j474s.dts
 @@ -9,6 +9,8 @@
@@ -239,20 +278,21 @@ index 12dfe9693502ad..cfe7f8ac730641 100644
  #include "t6020.dtsi"
  
  /*
-@@ -85,7 +87,11 @@
+@@ -85,7 +87,12 @@
  	status = "disabled";
  };
  &display {
 +#ifdef ENABLE_DCPEXT_TYPEC
-+	iommus = <&dispext0_dart 0>, <&dispext1_dart 0>;
++	iommus = <&dispext0_dart 0 0x100 0x0 0x10 0x0>,
++		 <&dispext1_dart 0 0x100 0x0 0x10 0x0>;
 +#else
- 	iommus = <&dispext0_dart 0>;
+ 	iommus = <&dispext0_dart 0 0x100 0x0 0x10 0x0>;
 +#endif
  };
  &dispext0_dart {
  	status = "okay";
 diff --git a/arch/arm64/boot/dts/apple/t6021-j475c.dts b/arch/arm64/boot/dts/apple/t6021-j475c.dts
-index e4321cfc556838..ce08d5a42761b9 100644
+index bff00df1b34..f1dcebef0c4 100644
 --- a/arch/arm64/boot/dts/apple/t6021-j475c.dts
 +++ b/arch/arm64/boot/dts/apple/t6021-j475c.dts
 @@ -9,6 +9,8 @@
@@ -264,20 +304,21 @@ index e4321cfc556838..ce08d5a42761b9 100644
  #include "t6021.dtsi"
  #include "t602x-j474-j475.dtsi"
  
-@@ -81,7 +83,11 @@
+@@ -81,7 +83,12 @@
  	status = "disabled";
  };
  &display {
 +#ifdef ENABLE_DCPEXT_TYPEC
-+	iommus = <&dispext0_dart 0>, <&dispext1_dart 0>;
++	iommus = <&dispext0_dart 0 0x100 0x0 0x10 0x0>,
++		 <&dispext1_dart 0 0x100 0x0 0x10 0x0>;
 +#else
- 	iommus = <&dispext0_dart 0>;
+ 	iommus = <&dispext0_dart 0 0x100 0x0 0x10 0x0>;
 +#endif
  };
  &dispext0_dart {
  	status = "okay";
 diff --git a/arch/arm64/boot/dts/apple/t6022-j475d.dts b/arch/arm64/boot/dts/apple/t6022-j475d.dts
-index cdfc78a1703c7a..1ab639556cb0b2 100644
+index 6c09afcffc9..2f58fda64cc 100644
 --- a/arch/arm64/boot/dts/apple/t6022-j475d.dts
 +++ b/arch/arm64/boot/dts/apple/t6022-j475d.dts
 @@ -9,6 +9,8 @@
@@ -290,26 +331,43 @@ index cdfc78a1703c7a..1ab639556cb0b2 100644
  
  #include "t6022.dtsi"
 diff --git a/arch/arm64/boot/dts/apple/t6022-jxxxd.dtsi b/arch/arm64/boot/dts/apple/t6022-jxxxd.dtsi
-index fa0183441d791b..eee0c83f7f7d45 100644
+index 18683e8b62a..5d2b6b2480b 100644
 --- a/arch/arm64/boot/dts/apple/t6022-jxxxd.dtsi
 +++ b/arch/arm64/boot/dts/apple/t6022-jxxxd.dtsi
-@@ -22,7 +22,11 @@
+@@ -22,7 +22,12 @@
  };
  
  &display {
 +#ifdef ENABLE_DCPEXT_TYPEC
-+	iommus = <&dispext0_dart_die1 0>, <&dispext1_dart 0>;
++	iommus = <&dispext0_dart_die1 0 0x100 0x0 0x10 0x0>,
++		 <&dispext1_dart 0 0x100 0x0 0x10 0x0>;
 +#else
- 	iommus = <&dispext0_dart_die1 0>;
+ 	iommus = <&dispext0_dart_die1 0 0x100 0x0 0x10 0x0>;
 +#endif
  };
  
  &dispext0_dart_die1 {
+diff --git a/arch/arm64/boot/dts/apple/t602x-j414-j416.dtsi b/arch/arm64/boot/dts/apple/t602x-j414-j416.dtsi
+index 428e8d009ba..946f27c9979 100644
+--- a/arch/arm64/boot/dts/apple/t602x-j414-j416.dtsi
++++ b/arch/arm64/boot/dts/apple/t602x-j414-j416.dtsi
+@@ -29,7 +29,10 @@
+ 
+ &display {
+ 	iommus = <&disp0_dart 0 0x100 0x0 0x10 0x0>,
+-		<&dispext0_dart 0 0x100 0x0 0x10 0x0>;
++#ifdef ENABLE_DCPEXT_TYPEC
++		 <&dispext1_dart 0 0x100 0x0 0x10 0x0>,
++#endif
++		 <&dispext0_dart 0 0x100 0x0 0x10 0x0>;
+ };
+ 
+ /* HACK: keep dptx_phy_ps power-domain always-on
 diff --git a/arch/arm64/boot/dts/apple/t8103-jxxx.dtsi b/arch/arm64/boot/dts/apple/t8103-jxxx.dtsi
-index 67a57fc507df92..bf92d3e2c7753e 100644
+index a3dc78c24b3..ecff3b72d29 100644
 --- a/arch/arm64/boot/dts/apple/t8103-jxxx.dtsi
 +++ b/arch/arm64/boot/dts/apple/t8103-jxxx.dtsi
-@@ -9,10 +9,15 @@
+@@ -9,15 +9,21 @@
   * Copyright The Asahi Linux Contributors
   */
  
@@ -324,8 +382,14 @@ index 67a57fc507df92..bf92d3e2c7753e 100644
 +#endif
  		disp0 = &display;
  		disp0_piodma = &disp0_piodma;
+ 		disp0-piodma = &disp0_piodma;
  		serial0 = &serial0;
-@@ -103,6 +108,11 @@
+ 		serial2 = &serial2;
++		sio = &sio;
+ 		wifi0 = &wifi0;
+ 		atcphy0 = &atcphy0;
+ 		atcphy1 = &atcphy1;
+@@ -120,6 +126,11 @@
  			power-role = "dual";
  			data-role = "dual";
  
@@ -337,13 +401,14 @@ index 67a57fc507df92..bf92d3e2c7753e 100644
  			ports {
  				#address-cells = <1>;
  				#size-cells = <0>;
-@@ -123,6 +133,45 @@
+@@ -147,6 +158,46 @@
  	};
  };
  
 +#ifdef ENABLE_DCPEXT_TYPEC
 +&display {
-+	iommus = <&disp0_dart 0>, <&dispext0_dart 0>;
++	iommus = <&disp0_dart 0 0x0 0x0 0x0 0xfc000000>,
++		 <&dispext0_dart 0 0x0 0x0 0x0 0xfc000000>;
 +};
 +
 +&dispext0_dart {
@@ -384,7 +449,7 @@ index 67a57fc507df92..bf92d3e2c7753e 100644
  &dwc3_0 {
  	ports {
 diff --git a/arch/arm64/boot/dts/apple/t8112-j413.dts b/arch/arm64/boot/dts/apple/t8112-j413.dts
-index 5ae973bc79fef4..82f54d603167f5 100644
+index 6a49b6727e3..ccc921731ac 100644
 --- a/arch/arm64/boot/dts/apple/t8112-j413.dts
 +++ b/arch/arm64/boot/dts/apple/t8112-j413.dts
 @@ -9,6 +9,8 @@
@@ -397,7 +462,7 @@ index 5ae973bc79fef4..82f54d603167f5 100644
  #include "t8112-jxxx.dtsi"
  #include <dt-bindings/leds/common.h>
 diff --git a/arch/arm64/boot/dts/apple/t8112-j415.dts b/arch/arm64/boot/dts/apple/t8112-j415.dts
-index 20a64ecc122d87..c9f0d1a879452e 100644
+index 7dfd891fd4c..d5d3f416136 100644
 --- a/arch/arm64/boot/dts/apple/t8112-j415.dts
 +++ b/arch/arm64/boot/dts/apple/t8112-j415.dts
 @@ -9,6 +9,8 @@
@@ -410,7 +475,7 @@ index 20a64ecc122d87..c9f0d1a879452e 100644
  #include "t8112-jxxx.dtsi"
  #include <dt-bindings/leds/common.h>
 diff --git a/arch/arm64/boot/dts/apple/t8112-j473.dts b/arch/arm64/boot/dts/apple/t8112-j473.dts
-index 4fc96779806ea3..cb94c7faa03263 100644
+index b9fa3cc427c..0641f909b3b 100644
 --- a/arch/arm64/boot/dts/apple/t8112-j473.dts
 +++ b/arch/arm64/boot/dts/apple/t8112-j473.dts
 @@ -9,6 +9,8 @@
@@ -430,13 +495,10 @@ index 4fc96779806ea3..cb94c7faa03263 100644
  		wifi0 = &wifi0;
  	};
  };
-@@ -66,15 +67,51 @@
+@@ -66,6 +67,52 @@
  	apple,dptx-phy = <5>;
  };
  
--/* remove once m1n1 enables sio nodes after setup */
--&sio {
--        status = "okay";
 +#ifdef ENABLE_DCPEXT_TYPEC
 +/ {
 +	aliases {
@@ -446,7 +508,8 @@ index 4fc96779806ea3..cb94c7faa03263 100644
 +
 +&display {
 +	/* dispext0_dart needs to be first for m1n1's */
-+	iommus = <&dispext0_dart 0>, <&disp0_dart 0>;
++	iommus = <&dispext0_dart 0 0x0 0x0 0xf 0xffff0000>,
++		 <&disp0_dart 0 0x0 0x0 0xf 0xffff0000>;
 +};
 +
 +&disp0_dart {
@@ -464,9 +527,8 @@ index 4fc96779806ea3..cb94c7faa03263 100644
 +	mux-controls = <&atcphy1_xbar 0>;
 +	mux-control-names = "dp-xbar";
 +	mux-index = <0>;
- };
- 
--&dpaudio1 {
++};
++
 +&dcpext {
 +	/delete-property/ mux-controls;
 +	/delete-property/ mux-control-names;
@@ -474,20 +536,20 @@ index 4fc96779806ea3..cb94c7faa03263 100644
 +};
 +
 +&dpaudio0 {
- 	status = "okay";
- };
- 
++	status = "okay";
++};
++
 +&typec1 {
 +	/* hacks */
 +	displayport = <&dcp>;
 +};
 +#endif
 +
- /*
-  * Keep the power-domains used for the HDMI port on.
-  */
+ /* remove once m1n1 enables sio nodes after setup */
+ &sio {
+ 	status = "okay";
 diff --git a/arch/arm64/boot/dts/apple/t8112-j493.dts b/arch/arm64/boot/dts/apple/t8112-j493.dts
-index fd3953fbb2fa0b..ce64fd1f77f881 100644
+index 49d3c8548dc..b10aec1cb1c 100644
 --- a/arch/arm64/boot/dts/apple/t8112-j493.dts
 +++ b/arch/arm64/boot/dts/apple/t8112-j493.dts
 @@ -9,6 +9,8 @@
@@ -500,18 +562,19 @@ index fd3953fbb2fa0b..ce64fd1f77f881 100644
  #include "t8112-jxxx.dtsi"
  #include <dt-bindings/leds/common.h>
 diff --git a/arch/arm64/boot/dts/apple/t8112-jxxx.dtsi b/arch/arm64/boot/dts/apple/t8112-jxxx.dtsi
-index fb957f785d82c5..7976360ebf1281 100644
+index 54e423ae5b5..353020414aa 100644
 --- a/arch/arm64/boot/dts/apple/t8112-jxxx.dtsi
 +++ b/arch/arm64/boot/dts/apple/t8112-jxxx.dtsi
-@@ -18,6 +18,7 @@
- 		disp0_piodma = &disp0_piodma;
+@@ -19,6 +19,8 @@
+ 		disp0-piodma = &disp0_piodma;
  		serial0 = &serial0;
  		serial2 = &serial2;
 +		sio = &sio;
- 	};
- 
- 	chosen {
-@@ -96,6 +97,11 @@
++
+ 		usb4-0-acio = &usb4_0_acio;
+ 		usb4-0-nhi = &usb4_0_nhi;
+ 		usb4-1-acio = &usb4_1_acio;
+@@ -113,6 +115,11 @@
  			power-role = "dual";
  			data-role = "dual";
  
@@ -523,7 +586,7 @@ index fb957f785d82c5..7976360ebf1281 100644
  			ports {
  				#address-cells = <1>;
  				#size-cells = <0>;
-@@ -116,6 +122,56 @@
+@@ -140,6 +147,57 @@
  	};
  };
  
@@ -535,7 +598,8 @@ index fb957f785d82c5..7976360ebf1281 100644
 +};
 +
 +&display {
-+	iommus = <&disp0_dart 0>, <&dispext0_dart 0>;
++	iommus = <&disp0_dart 0 0x0 0x0 0xf 0xffff0000>,
++		 <&dispext0_dart 0 0x0 0x0 0xf 0xffff0000>;
 +};
 +
 +&dispext0_dart {
@@ -581,7 +645,7 @@ index fb957f785d82c5..7976360ebf1281 100644
  &dwc3_0 {
  	ports {
 diff --git a/drivers/usb/typec/tipd/core.c b/drivers/usb/typec/tipd/core.c
-index 7433887eece72c..5c61b7370d0d81 100644
+index 9969f1ca64f..a013a354cbe 100644
 --- a/drivers/usb/typec/tipd/core.c
 +++ b/drivers/usb/typec/tipd/core.c
 @@ -6,6 +6,8 @@
@@ -593,7 +657,7 @@ index 7433887eece72c..5c61b7370d0d81 100644
  #include <linux/i2c.h>
  #include <linux/acpi.h>
  #include <linux/gpio/consumer.h>
-@@ -643,6 +645,7 @@ static void cd321x_update_work(struct work_struct *work)
+@@ -705,6 +707,7 @@ static void cd321x_update_work(struct work_struct *work)
  
  	st = cd321x->update_status;
  	cd321x->update_status.status_changed = 0;
@@ -601,7 +665,7 @@ index 7433887eece72c..5c61b7370d0d81 100644
  
  	bool old_connected = !!tps->partner;
  	bool new_connected = st.status & TPS_STATUS_PLUG_PRESENT;
-@@ -651,6 +654,9 @@ static void cd321x_update_work(struct work_struct *work)
+@@ -713,6 +716,9 @@ static void cd321x_update_work(struct work_struct *work)
  	bool usb_connection = st.data_status &
  			      (TPS_DATA_STATUS_USB2_CONNECTION | TPS_DATA_STATUS_USB3_CONNECTION);
  
@@ -611,7 +675,7 @@ index 7433887eece72c..5c61b7370d0d81 100644
  	enum usb_role old_role = usb_role_switch_get_role(tps->role_sw);
  	enum usb_role new_role = USB_ROLE_NONE;
  	enum typec_pwr_opmode pwr_opmode = TYPEC_PWR_MODE_USB;
-@@ -679,6 +685,10 @@ static void cd321x_update_work(struct work_struct *work)
+@@ -741,6 +747,10 @@ static void cd321x_update_work(struct work_struct *work)
  	if (old_role != USB_ROLE_NONE && (new_role != old_role || was_disconnected))
  		usb_role_switch_set_role(tps->role_sw, USB_ROLE_NONE);
  
@@ -622,7 +686,7 @@ index 7433887eece72c..5c61b7370d0d81 100644
  	/* Process partner disconnection or change */
  	if (!new_connected || partner_changed) {
  		if (!IS_ERR(tps->partner))
-@@ -735,12 +745,16 @@ static void cd321x_update_work(struct work_struct *work)
+@@ -797,12 +807,16 @@ static void cd321x_update_work(struct work_struct *work)
  	/* Launch the USB role switch */
  	usb_role_switch_set_role(tps->role_sw, new_role);
  
@@ -639,7 +703,7 @@ index 7433887eece72c..5c61b7370d0d81 100644
  
  	cd321x->update_status.status = cd321x->tps.status;
  	cd321x->update_status.pwr_status = cd321x->tps.pwr_status;
-@@ -1169,6 +1183,7 @@ static int
+@@ -1240,6 +1254,7 @@ static int
  cd321x_register_port(struct tps6598x *tps, struct fwnode_handle *fwnode)
  {
  	struct cd321x *cd321x = container_of(tps, struct cd321x, tps);
@@ -647,8 +711,8 @@ index 7433887eece72c..5c61b7370d0d81 100644
  	int ret;
  
  	INIT_DELAYED_WORK(&cd321x->update_work, cd321x_update_work);
-@@ -1187,6 +1202,11 @@ cd321x_register_port(struct tps6598x *tps, struct fwnode_handle *fwnode)
- 		goto err_unregister_altmodes;
+@@ -1264,6 +1279,11 @@ cd321x_register_port(struct tps6598x *tps, struct fwnode_handle *fwnode)
+ 		goto err_unregister_mux;
  	}
  
 +	if (fwnode_property_present(fwnode, "displayport"))
@@ -660,10 +724,10 @@ index 7433887eece72c..5c61b7370d0d81 100644
  	cd321x->state.mode = TYPEC_STATE_SAFE;
  	cd321x->state.data = NULL;
 diff --git a/drivers/usb/typec/tipd/tps6598x.h b/drivers/usb/typec/tipd/tps6598x.h
-index ab60aeb0c274c9..16e8dc0b1d207a 100644
+index faaf161356d..12a37953dff 100644
 --- a/drivers/usb/typec/tipd/tps6598x.h
 +++ b/drivers/usb/typec/tipd/tps6598x.h
-@@ -350,6 +350,7 @@ struct cd321x_status {
+@@ -364,6 +364,7 @@ struct cd321x_status {
  	u32 pwr_status;
  	u32 data_status;
  	u32 status_changed;
@@ -671,7 +735,7 @@ index ab60aeb0c274c9..16e8dc0b1d207a 100644
  	struct usb_pd_identity partner_identity;
  	struct tps6598x_dp_sid_status_reg dp_sid_status;
  	struct tps6598x_intel_vid_status_reg intel_vid_status;
-@@ -372,6 +373,8 @@ struct cd321x {
+@@ -388,6 +389,8 @@ struct cd321x {
  	struct cd321x_status update_status;
  	struct delayed_work update_work;
  	struct usb_pd_identity cur_partner_identity;

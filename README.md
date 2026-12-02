@@ -252,7 +252,7 @@ Everything in `patches/*.patch` is applied in filename order after cloning and b
 | Patch | What it does |
 |---|---|
 | `0001-drm-apple-reconnect-DP2HDMI-output-on-resume.patch` | The HDMI-after-suspend fix described above |
-| `0002-sched-add-BORE-Burst-Oriented-Response-Enhancer.patch` | [BORE](https://github.com/firelzrd/bore-scheduler) scheduler, version 6.8.0, taken from upstream's `patches/testing` rather than `patches/stable`, because the stable revision no longer applies to 7.1.5. Built and booted on 7.1.5, but it is upstream's staging area — treat it as less settled than the rest. Optional and opinionated — delete it if you don't want it. Runtime-tunable via `/proc/sys/kernel/sched_bore`. |
+| `0002-sched-add-BORE-Burst-Oriented-Response-Enhancer.patch` | [BORE](https://github.com/firelzrd/bore-scheduler) scheduler, version 7.0.0, taken from [CachyOS's 7.3 kernel patches](https://github.com/cachyos/kernel-patches/blob/master/7.3/sched/0001-bore-cachy.patch) and rebased onto the Asahi tree (two `fair.c` hunks adjusted; details in the patch header). Builds on 7.3; not yet boot-tested at 7.3. Optional and opinionated — delete it if you don't want it. Runtime-tunable via `/proc/sys/kernel/sched_bore`. |
 | `0003-fairydust-usb-c-displayport-alt-mode.patch` | USB-C DisplayPort alt mode, for distros that build the release branch rather than `fairydust`. See below. |
 
 Patches are self-describing. Each carries `X-Summary` and `X-Who-Needs-It`
@@ -274,7 +274,7 @@ Each remaining patch is offered as its own prompt, defaulting to yes, so you can
     Everyone with a physical HDMI port (MacBook Pro 14/16, Mac mini). This is the point of this repo.
 Apply: Fixes the built-in HDMI port staying dark after suspend [Y/n]:
 
-    Optional and opinionated. Needs a 7.1 kernel and CONFIG_SCHED_BORE. Runtime-tunable via /proc/sys/kernel/sched_bore.
+    Optional and opinionated. Needs a 7.3 kernel and CONFIG_SCHED_BORE. Runtime-tunable via /proc/sys/kernel/sched_bore.
 Apply: BORE scheduler - keeps the desktop responsive under heavy load [Y/n]: n
 [INFO]  Skipped: 0002-sched-add-BORE-Burst-Oriented-Response-Enhancer.patch
 
@@ -292,7 +292,7 @@ SKIP_PATCHES=1 ./asahi-fairydust-build.sh        # none
 
 Drop your own `.patch` files in there and they will be picked up.
 
-A [scheduled CI job](.github/workflows/patches-still-apply.yml) test-applies these against upstream `asahi` and `fairydust` every week, so a patch going stale surfaces there rather than two hours into someone's build. `asahi-wip` is not in the matrix, so a patch going stale on that branch alone would not be caught.
+A [scheduled CI job](.github/workflows/patches-still-apply.yml) test-applies these against upstream `asahi`, `asahi-wip` and `fairydust` every week, so a patch going stale surfaces there rather than two hours into someone's build.
 
 ## Which branch, and staying up to date
 
@@ -327,7 +327,7 @@ Fedora Asahi Remix lags the branch, so the stock kernel you are running is norma
 
 Pick `fairydust` if you drive a monitor over USB-C as well as HDMI. Pick `asahi` if you only use the built-in HDMI port and would rather stay on the branch Fedora Asahi Remix ships. Pick `asahi-wip` if you want to track upstream more closely and accept it is less tested.
 
-The BORE patch targets 7.1 and applies to all three while their scheduler sources are identical. That stops being true as soon as one of them rebases ahead of the others — the patch is then reported as skipped rather than failing the build.
+The BORE patch targets 7.3 and applies to all three while their scheduler sources are identical. That stops being true as soon as one of them rebases ahead of the others — the patch is then reported as skipped, `CONFIG_SCHED_BORE` is left off, and the build carries on without BORE.
 
 Skip the menu with `BRANCH=fairydust`, `BRANCH=asahi` or `BRANCH=asahi-wip`. The version is still looked up and printed for the branch you named.
 
@@ -470,9 +470,11 @@ ALARM's `linux-asahi` builds the release branch, not `fairydust`, so the HDMI
 fix alone does not give you USB-C DisplayPort output. `patches/0003` closes
 that gap without changing which branch the package builds.
 
-`fairydust` is exactly **11 commits ahead of `asahi-7.1.12-1` and 0 behind**,
-so that delta is self-contained: DTS alt-mode hacks for every supported
-machine and two tipd changes. Patch 0003 is that range, applied the same way as
+`fairydust` is exactly **13 commits ahead of `asahi-7.3.6-1` and 0 behind**,
+so that delta is self-contained. Eleven of them are the USB-C work: DTS alt-mode hacks for every supported
+machine and two tipd changes. The other two only touch `arch/arm64/configs/asahi.config`,
+which this build does not use, so the shipped patch leaves them out. Patch 0003
+is that range, applied the same way as
 everything else. Accept it at the prompt.
 
 It is also useful on Fedora if you pick the `asahi` branch instead of
@@ -481,10 +483,10 @@ skipped, so it is safe to leave enabled either way.
 
 The base is the release **tag**, not the release **branch**, and they are not
 interchangeable. The `asahi` branch trails `fairydust` by whole stable releases
-at times — it was on 7.1.9 against fairydust's 7.1.12 when this was last
+at times — it was on 7.3.4 against fairydust's 7.3.6 when this was last
 regenerated — and a range taken from the branch then drags in everything
-released in between: `asahi...fairydust` was 851 files where the real delta is
-16.
+released in between: `asahi..fairydust` was 2790 files where the real delta is
+17.
 
 Caveats, inherited from upstream rather than introduced here:
 
@@ -520,10 +522,11 @@ the answer is a newer tag in ALARM's PKGBUILD, not a bigger diff.
 The Fedora path never needed this: choosing the `fairydust` branch clones it
 directly, so it is current by construction and patch 0003 self-skips.
 
-Verified by applying it: it applies to `asahi-7.1.12-1` and to the `asahi`
-branch, and reverse-detects as already present on `fairydust` — the three states
-the CI job checks. The snapshot in `patches/` matches what the refresh fetches
-for that tag byte for byte. Not boot-tested — see above.
+Verified by applying it: it applies to `asahi-7.3.6-1`, to the `asahi` and
+`asahi-wip` branches, and reverse-detects as already present on `fairydust` —
+the states the CI job checks. With it applied, the tipd driver and every Apple
+devicetree build on 7.3.6. The snapshot in `patches/` is the refresh's range
+for that tag minus the two `asahi.config` commits. Not boot-tested — see above.
 
 BORE needs more than a patch on ALARM: its kernel `config` has no
 `CONFIG_SCHED_BORE`, so the patch would apply but the feature would compile out.
@@ -558,7 +561,7 @@ Beyond the HDMI patch, this fork carries build fixes that have been offered back
 - Offers, only once one of its own kernels is the boot default, to install `/etc/kernel/install.d/96-fairydust-pin-default.install`. `dnf` makes every kernel it installs the boot default, and it has no idea this one exists — `make install` is not a package, so nothing in the transaction knows there is a kernel here worth keeping. Without the hook a routine stock kernel update takes the default silently and the machine comes back up with no HDMI fix, having changed nothing its owner can see. The hook runs after each stock kernel install and puts the default back. It keeps exactly one kernel: the one recorded in `/etc/kernel/fairydust-pinned-kernel`, written by the build script from whatever GRUB boots by default after you have answered the boot-default question. It does not pick the newest custom kernel, because that would override a *no* to booting a fresh build. With no record, it does nothing. It also fixes the devicetree. Fedora's `10-devicetree.install` repoints `/boot/dtb` at the stock kernel on every kernel add *and* remove, and `15-update-m1n1.install` then bakes that stock devicetree into m1n1, so the pinned kernel would boot without fairydust's nodes. When the pinned kernel is the default, the hook points `/boot/dtb` back at `dtbs/<that kernel>` (relative, as Fedora writes it, since `/boot` is its own partition) and reruns `update-m1n1`. It leaves the link alone if a stock kernel is the default, if the kernel's tree lacks either the `apple/t6*` or the `apple/t81*` devicetrees (`update-m1n1` needs both), if `/boot/dtb` is not a symlink (`FirmwareDT=True` removes it on purpose), or if the link already resolves to that tree. If `update-m1n1` fails, the old link goes back so `/boot/dtb` still matches what m1n1 holds. Rerunning the build script rewrites an already-installed hook, so older copies pick this up; `PIN_HOOK=0` leaves an installed copy exactly as it is, and suffixes an older copy recognised are carried over. The record is updated on every build that finds the hook installed, `PIN_HOOK=0` included, so it always names the default you just settled on. A record the hook cannot use (empty, naming a removed or stock kernel) is reported on stderr during the `dnf` transaction rather than ignored. The build also puts `/boot/dtb` on the default kernel's devicetree after asking, so answering *no* to the new kernel does not leave m1n1 on its tree, and an exit trap does the same if the build stops between installing the kernel and that question (Ctrl-C at a prompt, a failed `grub2-mkconfig`). `tests/test-pin-hook.sh` runs the hook against a fake `/boot` with stubbed `grubby`, `rpm` and `update-m1n1`. `tests/test-boot-flows.sh` runs the build script's devicetree and hook-install code and the uninstaller's partial-removal block inside a private mount namespace, with tmpfs over `/boot`, `/etc/kernel` and `/usr/lib/modules`, and needs no root (`unshare -rm`). CI runs both whenever either script or a test changes. It is numbered 96 so it runs after `95-set-boot-entry.install`, which is what actually writes `saved_entry`; running before it would simply be overwritten. It identifies the kernel to pin the same way the uninstaller identifies what it may remove — a name matching a suffix this repo builds with, *and* no package owning it — because on Asahi the name alone is not enough. It pins nothing unless that kernel has both a modules tree and an initramfs, so it can never hand the machine an unbootable default, and it always exits 0, because a hook that aborts a kernel install is far worse than a boot default that needs setting by hand. `rpm` is queried with a `timeout`, since this runs inside a live `dnf` transaction holding the database lock, and an answer that does not arrive is treated as "owned" — making the kernel invisible to the hook, so the worst case is that it does nothing. It defaults to **no**, `ASSUME_YES=1` answers no, and `PIN_HOOK=1` / `PIN_HOOK=0` answers it without asking. Deleting the file undoes it, and the uninstaller removes it when the last custom kernel goes.
 - Asks whether to put a `show_notch` argument on the kernel command line, which lets the display use the panel area either side of the notch. It defaults to **yes** and is written to every boot entry, not only the one just built: it is a property of the machine rather than of this kernel, and kernels that do not know the parameter ignore it. The argument is named after the display driver, and the driver was renamed, so each entry gets the one its own kernel understands — `apple_dcp.show_notch=1` on 6.18 and earlier, `appledrm.show_notch=1` since. The name is read off `/usr/lib/modules/<version>` rather than guessed from the version number, with the version used only when that tree is gone — and an entry that matches no installed kernel at all, such as Fedora's `0-rescue-*`, is left alone rather than guessed at. `NOTCH=1` / `NOTCH=0` answers the question without asking. Each entry is written on its own rather than with `grubby --update-kernel=ALL`, which is not just a loop: `ALL` also creates `/etc/kernel/cmdline` when there is none, seeded from whichever entry happens to be last, and rewrites `GRUB_CMDLINE_LINUX` and the grubenv `kernelopts`. `/etc/kernel/cmdline` is then updated by the script itself, but only when the file already exists, so kernels installed later keep the argument. The uninstaller offers to take it all back off.
 - Points `/usr/src/linux` at the kernel source tree.
-- Enables `CONFIG_RCU_LAZY` (battery) and `CONFIG_SCHED_BORE` in the config regardless of whether you accepted the BORE patch. `SCHED_BORE` has no effect without that patch.
+- Enables `CONFIG_RCU_LAZY` (battery), and `CONFIG_SCHED_BORE` when the BORE source is in the tree. If you declined the BORE patch, or it did not apply to your branch, `SCHED_BORE` is left off and the build carries on without it.
 - Requires working ICMP: it aborts if `ping github.com` fails, even where HTTPS would work.
 - Checks free space on `/`, but clones into `$HOME`, which may be a different filesystem.
 

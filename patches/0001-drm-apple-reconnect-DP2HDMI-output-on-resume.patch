@@ -25,10 +25,10 @@ Found on a MacBook Pro 14-inch M1 Pro (apple,j314s).
  1 file changed, 11 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/gpu/drm/apple/dcp.c b/drivers/gpu/drm/apple/dcp.c
-index 9dfc3fd002f5..24d5f3e25f60 100644
+index 9e6b9daa9b..38d1c38147 100644
 --- a/drivers/gpu/drm/apple/dcp.c
 +++ b/drivers/gpu/drm/apple/dcp.c
-@@ -1310,8 +1310,18 @@ static int dcp_platform_resume(struct device *dev)
+@@ -1360,8 +1360,18 @@ static int dcp_platform_resume(struct device *dev)
  {
  	struct apple_dcp *dcp = dev_get_drvdata(dev);
  
@@ -48,6 +48,3 @@ index 9dfc3fd002f5..24d5f3e25f60 100644
  
  	if (dcp->avep)
  		av_service_connect(dcp);
--- 
-2.55.0
-

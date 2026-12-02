@@ -997,7 +997,18 @@ See Documentation/rust/quick-start.rst in the kernel source."
     # but set it explicitly so a config regression is loud rather than silent.
     # Runtime-tunable via /proc/sys/kernel/sched_bore, so it can be turned off
     # without rebuilding if it misbehaves.
-    scripts/config --enable SCHED_BORE
+    # Only when the tree actually has the symbol: the patch is optional, and
+    # it is skipped when declined or when it does not fit the branch. Asking
+    # for it then would make the check below fail a build that is fine.
+    # Testing the source rather than the patch list also covers a branch that
+    # already carries BORE.
+    BORE_IN_TREE=0
+    if grep -q '^config SCHED_BORE$' init/Kconfig 2>/dev/null; then
+        BORE_IN_TREE=1
+        scripts/config --enable SCHED_BORE
+    else
+        info "BORE is not in this tree (patch skipped or declined), leaving SCHED_BORE off"
+    fi
 
     # Set local version tag
     sed -i "s/CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION=\"${LOCALVERSION}\"/" .config
@@ -1024,9 +1035,12 @@ See Documentation/rust/quick-start.rst in the kernel source."
     # A symbol the baseline config never had is not offered by olddefconfig,
     # it is simply left off, so setting it above is not proof it survived.
     # Everything here has been silently lost at least once.
-    for opt in CONFIG_RUST CONFIG_DRM_ASAHI CONFIG_DRM_APPLE \
-               CONFIG_TYPEC_DP_ALTMODE CONFIG_RUST_APPLE_RTKIT \
-               CONFIG_MACSMC_POWER CONFIG_SCHED_BORE; do
+    local critical=(CONFIG_RUST CONFIG_DRM_ASAHI CONFIG_DRM_APPLE
+                    CONFIG_TYPEC_DP_ALTMODE CONFIG_RUST_APPLE_RTKIT
+                    CONFIG_MACSMC_POWER)
+    # SCHED_BORE is only critical when the BORE source is in the tree.
+    [[ "$BORE_IN_TREE" -eq 1 ]] && critical+=(CONFIG_SCHED_BORE)
+    for opt in "${critical[@]}"; do
         val=$(grep "^${opt}=" .config 2>/dev/null || echo "NOT SET")
         if [[ "$val" == "NOT SET" ]]; then
             error "$opt is not set in .config. Build will be incomplete."
