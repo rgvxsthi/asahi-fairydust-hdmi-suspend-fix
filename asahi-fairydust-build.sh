@@ -697,6 +697,18 @@ clone_source() {
             # Patches from a previous run are uncommitted, and would collide
             # with the new branch.
             git checkout -- . 2>/dev/null || true
+            # That only restores tracked files. A file a patch created (BORE's
+            # bore.c) stays behind untracked, and the patch then fails to
+            # apply because it "already exists". Remove just those files, not
+            # everything untracked: the rest is not this script's.
+            local p f
+            for p in "$SCRIPT_DIR"/patches/*.patch; do
+                [[ -e "$p" ]] || continue
+                while IFS= read -r f; do
+                    git ls-files --error-unmatch -- "$f" >/dev/null 2>&1 || rm -f -- "$f"
+                done < <(git apply --summary "$p" 2>/dev/null \
+                    | sed -n 's/^ create mode [0-9]* //p')
+            done
             git checkout "$BRANCH" 2>&1 | tee -a "$LOG_FILE"
         fi
         update_source
@@ -2492,9 +2504,10 @@ main() {
         return
     fi
 
-    pin_fedora_rust_toolchain
     select_branch
     install_deps
+    # After install_deps: on a first run the distro toolchain is not there yet.
+    pin_fedora_rust_toolchain
     clone_source
     apply_patches
     configure_kernel

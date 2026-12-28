@@ -55,6 +55,7 @@ jobs:
         working-directory: kernel
         run: |
           failed=0
+          kver="$(make -s kernelversion)"
           for p in ../tools/patches/*.patch; do
             name="$(basename "$p")"
             if git apply --check "$p" 2>/dev/null; then
@@ -65,6 +66,13 @@ jobs:
               # fairydust delta. On the release branch it would instead mean
               # the change has landed upstream and the file can be dropped.
               echo "::notice::already present on ${{ matrix.branch }}: $name"
+            elif min="$(sed -n 's/^X-Min-Kernel: //p' "$p" | head -1)" && [ -n "$min" ] \
+              && [ "$kver" != "$min" ] \
+              && [ "$(printf '%s\n' "$kver" "$min" | sort -V | head -1)" = "$kver" ]; then
+              # The branches move at different times. A patch cut for a newer
+              # release is not stale on a branch that has not got there yet,
+              # and the build script skips it there too.
+              echo "::notice::skipped, needs $min or newer and ${{ matrix.branch }} is $kver: $name"
             else
               echo "::error::no longer applies: $name"
               git apply --check "$p" || true
