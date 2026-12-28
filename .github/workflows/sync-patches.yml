@@ -1,0 +1,109 @@
+name: Sync patches with upstream
+
+# Once a day: pick up a new BORE release, regenerate the USB-C patch if
+# fairydust moved out from under it, and commit the result to main. Nothing is
+# committed unless it applies to every Asahi branch it should and the code it
+# touches compiles. If anything does not fit, the run fails and main is left
+# as it was. The HDMI fix is checked here but never rewritten.
+
+on:
+  schedule:
+    - cron: '17 5 * * *'   # daily, 05:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-patches
+
+jobs:
+  # Runs a kernel build from code nobody here has read, so this job can only
+  # read the repo. The one that can write never runs any of it.
+  test:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    outputs:
+      changed: ${{ steps.sync.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: tools
+          persist-credentials: false
+
+      - name: Fetch the Asahi branches
+        run: |
+          git init -q kernel && cd kernel
+          git remote add origin https://github.com/AsahiLinux/linux.git
+          # A little history on fairydust, to find where the USB-C work starts.
+          git fetch -q --depth 40 --filter=blob:none origin fairydust:fairydust
+          git fetch -q --depth 1 --filter=blob:none origin asahi:asahi asahi-wip:asahi-wip
+
+      - name: Update patches/
+        id: sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir out
+          tools/.github/scripts/sync-patches.sh kernel out/message
+          if [ -s out/message ]; then
+            cp tools/patches/0002-*.patch tools/patches/0003-*.patch out/
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+          { sed 's/^$/\n/' out/message; [ -s out/message ] || echo "Up to date."; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Try every patch on every branch
+        run: |
+          failed=0
+          for b in asahi-wip asahi fairydust; do
+            git -C kernel checkout -qf --detach "$b" && git -C kernel clean -qfd
+            tools/.github/scripts/check-patches.sh kernel "$b" || failed=1
+          done
+          exit "$failed"
+
+      - name: Compile what the patches touch
+        if: steps.sync.outputs.changed == 'true'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy build-essential bc bison flex libssl-dev libelf-dev
+          # 0003 is part of fairydust already, so asahi is where it is a patch.
+          for b in asahi fairydust; do
+            git -C kernel checkout -qf --detach "$b" && git -C kernel clean -qfdx
+            tools/.github/scripts/check-patches.sh kernel "$b"
+            tools/.github/scripts/compile-check.sh kernel
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: steps.sync.outputs.changed == 'true'
+        with:
+          name: patches
+          path: out/
+
+  publish:
+    needs: test
+    if: needs.test.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - uses: actions/download-artifact@v4
+        with:
+          name: patches
+          path: ${{ runner.temp }}/patches
+      - name: Commit to main
+        run: |
+          new="$RUNNER_TEMP/patches"
+          # By name, onto files that already exist: nothing else in the
+          # artifact can reach the repo.
+          for f in patches/0002-*.patch patches/0003-*.patch; do
+            cat "$new/$(basename "$f")" > "$f"
+          done
+          git diff --quiet && { echo "main already has this"; exit 0; }
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -q -F "$new/message" -- patches
+          git push origin HEAD:main

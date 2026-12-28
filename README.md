@@ -252,7 +252,7 @@ Everything in `patches/*.patch` is applied in filename order after cloning and b
 | Patch | What it does |
 |---|---|
 | `0001-drm-apple-reconnect-DP2HDMI-output-on-resume.patch` | The HDMI-after-suspend fix described above |
-| `0002-sched-add-BORE-Burst-Oriented-Response-Enhancer.patch` | [BORE](https://github.com/firelzrd/bore-scheduler) scheduler, version 7.0.4, taken from [CachyOS's 7.3 kernel patches](https://github.com/cachyos/kernel-patches/blob/master/7.3/sched/0001-bore-cachy.patch) and rebased onto the Asahi tree (two `fair.c` hunks adjusted; details in the patch header). Needs 7.3.10 or newer. Its scheduler code compiles on 7.3.10; not yet boot-tested at 7.3. Optional and opinionated — delete it if you don't want it. Runtime-tunable via `/proc/sys/kernel/sched_bore`. |
+| `0002-sched-add-BORE-Burst-Oriented-Response-Enhancer.patch` | [BORE](https://github.com/firelzrd/bore-scheduler) scheduler, from its author's repository. The version and the oldest kernel it fits are in the patch header, and it is updated automatically (see below). Compiled, not boot-tested. Optional and opinionated — delete it if you don't want it. Runtime-tunable via `/proc/sys/kernel/sched_bore`. |
 | `0003-fairydust-usb-c-displayport-alt-mode.patch` | USB-C DisplayPort alt mode, for distros that build the release branch rather than `fairydust`. See below. |
 
 Patches are self-describing. Each carries `X-Summary` and `X-Who-Needs-It`
@@ -292,7 +292,17 @@ SKIP_PATCHES=1 ./asahi-fairydust-build.sh        # none
 
 Drop your own `.patch` files in there and they will be picked up.
 
-A [scheduled CI job](.github/workflows/patches-still-apply.yml) test-applies these against upstream `asahi`, `asahi-wip` and `fairydust` every week, so a patch going stale surfaces there rather than two hours into someone's build. A patch can carry an `X-Min-Kernel` header; on a branch older than that, the job reports it as skipped instead of failing.
+A [CI job](.github/workflows/patches-still-apply.yml) test-applies these against upstream `asahi`, `asahi-wip` and `fairydust` whenever they change. A patch can carry an `X-Min-Kernel` header; on a branch older than that, it is reported as skipped instead of failing.
+
+### Daily sync with upstream
+
+[`sync-patches.yml`](.github/workflows/sync-patches.yml) runs every day and commits to `main` by itself:
+
+- **BORE (0002)** is replaced when its author publishes a newer stable version for the kernel series `fairydust` is on.
+- **USB-C (0003)** is regenerated from the top of `fairydust` when the shipped copy stops matching it.
+- **The HDMI fix (0001)** is checked and never rewritten. If it stops applying, either the bug was fixed upstream or the driver changed.
+
+Nothing is committed unless every patch applies where it should and the code the two synced patches touch compiles for arm64. BORE is refused if it touches a file it did not touch before. When any of that fails, the run fails and `main` stays as it was. **No one boots these updates before they land**, so if you want a version someone has run, see [TESTING.md](TESTING.md) and check out a commit from then.
 
 ## Which branch, and staying up to date
 
@@ -327,7 +337,7 @@ Fedora Asahi Remix lags the branch, so the stock kernel you are running is norma
 
 Pick `fairydust` if you drive a monitor over USB-C as well as HDMI. Pick `asahi` if you only use the built-in HDMI port and would rather stay on the branch Fedora Asahi Remix ships. Pick `asahi-wip` if you want to track upstream more closely and accept it is less tested.
 
-The BORE patch targets 7.3.10 and newer, because 7.3.10 renamed a scheduler function it hooks into. It applies to `fairydust` and `asahi-wip`; `asahi` was still on 7.3.9 when this was written and gets it once it moves up. Where it does not fit, the patch is reported as skipped, `CONFIG_SCHED_BORE` is left off, and the build carries on without BORE.
+The BORE patch follows `fairydust`, and its header names the oldest kernel it fits. `asahi` often trails by a release or two and gets BORE once it catches up. Where it does not fit, the patch is reported as skipped, `CONFIG_SCHED_BORE` is left off, and the build carries on without BORE.
 
 Skip the menu with `BRANCH=fairydust`, `BRANCH=asahi` or `BRANCH=asahi-wip`. The version is still looked up and printed for the branch you named.
 
