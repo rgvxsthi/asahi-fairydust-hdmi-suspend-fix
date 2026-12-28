@@ -701,13 +701,9 @@ clone_source() {
             # bore.c) stays behind untracked, and the patch then fails to
             # apply because it "already exists". Remove just those files, not
             # everything untracked: the rest is not this script's.
-            local p f
+            local p
             for p in "$SCRIPT_DIR"/patches/*.patch; do
-                [[ -e "$p" ]] || continue
-                while IFS= read -r f; do
-                    git ls-files --error-unmatch -- "$f" >/dev/null 2>&1 || rm -f -- "$f"
-                done < <(git apply --summary "$p" 2>/dev/null \
-                    | sed -n 's/^ create mode [0-9]* //p')
+                [[ ! -e "$p" ]] || restore_patch_files "$p"
             done
             git checkout "$BRANCH" 2>&1 | tee -a "$LOG_FILE"
         fi
@@ -752,11 +748,33 @@ patch_audience() {
     sed -n 's/^X-Who-Needs-It: //p' "$1" | head -1
 }
 
+# --- Put the files a patch touches back to the branch's own version ---
+#
+# Patches are applied without committing them, so they are still in the tree
+# on the next run. Does nothing when those files are unmodified. Whatever is
+# undone goes to the log first, in case some of it was the user's.
+restore_patch_files() {
+    local f
+    local -a files=()
+    mapfile -t files < <(git apply --numstat "$1" 2>/dev/null | cut -f3)
+    [[ ${#files[@]} -gt 0 ]] || return 0
+    [[ -n "$(git status --porcelain -- "${files[@]}")" ]] || return 0
+    git diff HEAD -- "${files[@]}" >> "$LOG_FILE"
+    for f in "${files[@]}"; do
+        if git ls-files --error-unmatch -- "$f" >/dev/null 2>&1; then
+            git checkout -q HEAD -- "$f"
+        else
+            rm -f -- "$f"
+        fi
+    done
+}
+
 # --- Apply local patches on top of the branch ---
 #
 # Anything in patches/*.patch is offered in filename order, one prompt each,
-# defaulting to yes. Patches already present in the tree are skipped without
-# asking, so re-running against an existing checkout is safe.
+# defaulting to yes. Patches the branch itself carries are skipped without
+# asking. Ones a previous run applied are asked about again and taken back out
+# on a no, so what gets built is what was answered this time.
 #
 #   SKIP_PATCHES=1        apply nothing
 #   PATCHES="0001,bore"   apply only patches whose filename contains one of
@@ -770,6 +788,11 @@ apply_patches() {
 
     if [[ "${SKIP_PATCHES:-0}" == "1" ]]; then
         info "SKIP_PATCHES is set, building the branch as-is"
+        cd "$CLONE_DIR" || error "Source tree missing at $CLONE_DIR"
+        local old
+        for old in "$patch_dir"/*.patch; do
+            [[ ! -e "$old" ]] || restore_patch_files "$old"
+        done
         return
     fi
 
@@ -783,7 +806,23 @@ apply_patches() {
     echo ""
     info "Patches available in $patch_dir"
 
-    local p name subject audience wanted want explicitly_requested
+    local p name subject audience wanted want explicitly_requested in_tree
+
+    # A patch that neither applies nor is already in, over files that have been
+    # modified, usually means an older version of it is still there from the
+    # last run. Left alone, the old one is built while this reports it skipped.
+    # Done for all of them before any is applied, so that restoring one cannot
+    # take out another that was just put in.
+    for p in "$patch_dir"/*.patch; do
+        git apply --reverse --check "$p" 2>/dev/null && continue
+        git apply --check "$p" 2>/dev/null && continue
+        [[ -n "$(git apply --numstat "$p" 2>/dev/null | cut -f3 \
+            | xargs -r git status --porcelain --)" ]] || continue
+        info "Undoing earlier changes to the files $(basename "$p") touches"
+        info "(kept in $LOG_FILE)"
+        restore_patch_files "$p"
+    done
+
     for p in "$patch_dir"/*.patch; do
         name="$(basename "$p")"
 
@@ -792,13 +831,17 @@ apply_patches() {
         subject="$(patch_summary "$p")"
         audience="$(patch_audience "$p")"
 
-        # Already applied, e.g. re-running against an existing checkout, or
-        # building a branch that already carries the change as a commit.
-        if git apply --reverse --check "$p" 2>/dev/null; then
+        # The branch already carries the change as a commit. --cached asks about
+        # the branch rather than the working tree.
+        if git apply --cached --reverse --check "$p" 2>/dev/null; then
             info "Already in $BRANCH, nothing to do: $subject"
             APPLIED_PATCHES+=("$subject (already present)")
             continue
         fi
+
+        # Put there by a previous run. Still a choice, so it is asked again.
+        in_tree=0
+        git apply --reverse --check "$p" 2>/dev/null && in_tree=1
 
         # Whether the user asked for this one by name changes how loud we are
         # about it not applying.
@@ -809,7 +852,7 @@ apply_patches() {
             done
         fi
 
-        if ! git apply --check "$p" 2>/dev/null; then
+        if [[ "$in_tree" -eq 0 ]] && ! git apply --check "$p" 2>/dev/null; then
             # Not applicable to this branch is a normal, expected outcome, not
             # a problem. Only make noise if it was specifically asked for.
             if [[ "$explicitly_requested" -eq 1 ]]; then
@@ -833,6 +876,7 @@ choose a branch it fits."
             done
             if [[ "$wanted" -eq 0 ]]; then
                 info "Not selected by PATCHES, skipping: $subject"
+                [[ "$in_tree" -eq 0 ]] || git apply --reverse "$p"
                 continue
             fi
         else
@@ -840,12 +884,17 @@ choose a branch it fits."
             [[ -n "$audience" ]] && echo "    $audience"
             if ! confirm_default_yes "Apply: $subject"; then
                 info "Skipped: $name"
+                [[ "$in_tree" -eq 0 ]] || git apply --reverse "$p"
                 SKIPPED_PATCHES+=("$subject (declined)")
                 continue
             fi
         fi
 
-        git apply --whitespace=nowarn "$p" 2>&1 | tee -a "$LOG_FILE"
+        # Not reapplied when it is already in: rewriting the same bytes would
+        # change the timestamps and turn a quick rebuild into a full one.
+        if [[ "$in_tree" -eq 0 ]]; then
+            git apply --whitespace=nowarn "$p" 2>&1 | tee -a "$LOG_FILE"
+        fi
         APPLIED_PATCHES+=("$subject")
         ok "Applied: $subject"
     done
@@ -2331,6 +2380,7 @@ file with:
 
 alarm_build() {
     local patch_dir pkgdir chosen p name subject audience want wanted staged_src
+    local building min
 
     patch_dir="$SCRIPT_DIR/patches"
     pkgdir="${ALARM_PKGBUILDS_DIR:-$HOME/PKGBUILDs}"
@@ -2372,6 +2422,12 @@ alarm_build() {
     apply_kernel_tag
 
     info "=== Step 3/5: choosing patches ==="
+    # asahi-7.3.9-1 -> 7.3.9, asahi-7.4-1 -> 7.4.0. Empty if the tag cannot be
+    # read.
+    building="$(pkgbuild_kernel_tag || true)"
+    building="${building#asahi-}"
+    building="${building%%-*}"
+    [[ ! "$building" =~ ^[0-9]+\.[0-9]+$ ]] || building+=".0"
     chosen=()
     for p in "$patch_dir"/*.patch; do
         [[ -e "$p" ]] || continue
@@ -2381,6 +2437,21 @@ alarm_build() {
 
         if [[ "${SKIP_PATCHES:-0}" == "1" ]]; then
             info "SKIP_PATCHES is set, skipping: $subject"
+            continue
+        fi
+
+        # There is no source tree yet to try the patch on, and one that does
+        # not fit stops makepkg part-way through. The patch says which kernel
+        # it needs, so go by that.
+        min="$(sed -n 's/^X-Min-Kernel: //p' "$p" | head -1)"
+        if [[ -n "$min" && -n "$building" && "$building" != "$min" ]] &&
+           [[ "$(printf '%s\n' "$building" "$min" | sort -V | head -1)" == "$building" ]]; then
+            for want in ${PATCHES//,/ }; do
+                [[ "${name,,}" != *"${want,,}"* ]] || error "You asked for $name via PATCHES, but it needs
+Linux $min or newer and this PKGBUILD builds $building. Drop it from PATCHES, or
+set KERNEL_TAG to a newer kernel."
+            done
+            info "Needs Linux $min or newer, this builds $building, skipping: $subject"
             continue
         fi
 

@@ -247,7 +247,7 @@ custom value, export the same one when uninstalling or it will not find the kern
 
 ## Patches
 
-Everything in `patches/*.patch` is applied in filename order after cloning and before configuring. Already-applied patches are detected and skipped, so re-runs are safe. A patch that does not apply to your branch is reported and skipped, not treated as an error.
+Everything in `patches/*.patch` is applied in filename order after cloning and before configuring. Re-runs are safe: patches from the last run are asked about again, taken back out if you decline them, and replaced if a newer version has shipped since. A patch that does not apply to your branch is reported and skipped, not treated as an error.
 
 | Patch | What it does |
 |---|---|
@@ -399,13 +399,12 @@ offers to `makepkg -si`. The PKGBUILD pins its own upstream tag and Arch's
 packaging handles the install, which is more reliable than reimplementing it.
 
 `ALARM_PKGBUILDS_DIR` sets the checkout location (default `~/PKGBUILDs`).
-`PATCHES`, `ASSUME_YES` and `NOTCH` behave as they do on Fedora. `SKIP_PATCHES=1` leaves nothing for the script to do and it says so and exits. Unlike the Fedora path, patches are staged without a pre-check, so one that does not apply fails inside `makepkg` rather than being skipped.
+`PATCHES`, `ASSUME_YES` and `NOTCH` behave as they do on Fedora. `SKIP_PATCHES=1` leaves nothing for the script to do and it says so and exits. A patch whose `X-Min-Kernel` is newer than the kernel being built is skipped. Beyond that, patches are staged without a pre-check, so one that does not apply fails inside `makepkg`.
 
-**What is verified, and what is not.** The patches apply against
-`AsahiLinux/linux` tag `asahi-7.1.12-1`, and the unfixed
-`dcp_platform_resume()` is still present there — the fix has not landed
-upstream. ALARM's `linux-asahi` currently pins the older `asahi-7.1.6-1`, which
-is why the refresh has a size guard: see the section on patch 0003 below. The `source=()` rewrite was tested against the real
+**What is verified, and what is not.** ALARM's `linux-asahi` pinned
+`asahi-7.3.9-1` in late December 2026. The HDMI fix and the USB-C patch apply to
+that kernel; BORE needs 7.3.10 and is skipped on it.
+The `source=()` rewrite was tested against the real
 PKGBUILD and leaves it parsing correctly. **`makepkg`, mkinitcpio and ALARM's
 boot wiring are untested** — this was developed on Fedora. The script says so
 when it runs. Your existing kernel package stays installed unless `makepkg -si`
@@ -413,7 +412,7 @@ succeeds. Reports welcome.
 
 ### Building a newer kernel than ALARM pins
 
-ALARM trails upstream. Its `linux-asahi` pinned `asahi-7.1.6-1` while the
+ALARM can trail upstream. Its `linux-asahi` once pinned `asahi-7.1.6-1` while the
 `fairydust` branch was on 7.1.12, and the ALARM path builds what the PKGBUILD
 pins — so by default this script does not move you off ALARM's version, it just
 patches it.
@@ -480,23 +479,19 @@ ALARM's `linux-asahi` builds the release branch, not `fairydust`, so the HDMI
 fix alone does not give you USB-C DisplayPort output. `patches/0003` closes
 that gap without changing which branch the package builds.
 
-`fairydust` is exactly **13 commits ahead of `asahi-7.3.6-1` and 0 behind**,
-so that delta is self-contained. Eleven of them are the USB-C work: DTS alt-mode hacks for every supported
-machine and two tipd changes. The other two only touch `arch/arm64/configs/asahi.config`,
-which this build does not use, so the shipped patch leaves them out. Patch 0003
-is that range, applied the same way as
-everything else. Accept it at the prompt.
+`fairydust` is the Asahi tree with the USB-C work on top: 11 commits, made up of
+DTS alt-mode hacks for every supported machine and two tipd changes. Patch 0003 is
+those commits squashed, applied the same way as everything else. Accept it at the
+prompt.
 
 It is also useful on Fedora if you pick the `asahi` branch instead of
 `fairydust`. On a `fairydust` tree it is detected as already applied and
 skipped, so it is safe to leave enabled either way.
 
-The base is the release **tag**, not the release **branch**, and they are not
-interchangeable. The `asahi` branch trails `fairydust` by whole stable releases
-at times — it was on 7.3.4 against fairydust's 7.3.6 when this was last
-regenerated — and a range taken from the branch then drags in everything
-released in between: `asahi..fairydust` was 2790 files where the real delta is
-17.
+The [daily sync](#daily-sync-with-upstream) keeps it current by walking down from
+the tip of `fairydust` for as long as commits only touch the Apple devicetrees and
+tipd. It does not use a range from a release tag or branch, because those can be
+far behind: `asahi-7.3.9-1..fairydust` was 1173 commits when this was written.
 
 Caveats, inherited from upstream rather than introduced here:
 
@@ -506,11 +501,9 @@ Caveats, inherited from upstream rather than introduced here:
   laptop.
 - Only one USB-C port drives a display.
 
-**It tracks upstream rather than freezing.** A static patch would go stale two
-ways: upstream adding commits to `fairydust`, and ALARM bumping its kernel tag.
-So on ALARM the script reads the tag the PKGBUILD actually pins (via
-`makepkg --printsrcinfo`, which expands the PKGBUILD's own variables) and
-recomputes the range against it:
+**On ALARM the script also tries for a fresher copy.** It reads the tag the
+PKGBUILD actually pins (via `makepkg --printsrcinfo`, which expands the PKGBUILD's
+own variables) and fetches the range from it:
 
 ```
 https://github.com/AsahiLinux/linux/compare/<that tag>...fairydust.diff
@@ -521,22 +514,20 @@ GitHub is unreachable, and the script says which one it used. `FAIRYDUST_REFRESH
 forces the shipped snapshot.
 
 The refresh refuses a range that is no longer a delta. Once the pinned tag falls
-behind `fairydust` by whole stable releases the compare stops describing the
-USB-C work and starts describing the releases in between — `asahi-7.1.6-1...fairydust`,
-which is what ALARM pins today, is 4398 files and 318k lines. Anything touching
-more than 50 files is rejected in favour of the shipped snapshot rather than
-offered at a prompt, because it cannot apply and agreeing to it helps nobody.
-`FAIRYDUST_MAX_FILES` raises the cap. When the snapshot does not apply either,
+behind `fairydust` by a stable release, the compare stops describing the USB-C
+work and starts describing everything released in between. That is the usual case,
+so expect to see the shipped copy used. Anything touching more than 50 files is
+rejected rather than offered at a prompt, because it cannot apply and agreeing to
+it helps nobody. `FAIRYDUST_MAX_FILES` raises the cap. When the snapshot does not apply either,
 the answer is a newer tag in ALARM's PKGBUILD, not a bigger diff.
 
 The Fedora path never needed this: choosing the `fairydust` branch clones it
 directly, so it is current by construction and patch 0003 self-skips.
 
-Verified by applying it: it applies to `asahi-7.3.6-1`, to the `asahi` and
-`asahi-wip` branches, and reverse-detects as already present on `fairydust` —
-the states the CI job checks. With it applied, the tipd driver and every Apple
-devicetree build on 7.3.6. The snapshot in `patches/` is the refresh's range
-for that tag minus the two `asahi.config` commits. Not boot-tested — see above.
+Verified by applying it: it applies to the `asahi` and `asahi-wip` branches, and
+reverse-detects as already present on `fairydust`. The daily job checks all three,
+and compiles the tipd driver and every Apple devicetree whenever a patch changes.
+Not boot-tested — see above.
 
 BORE needs more than a patch on ALARM: its kernel `config` has no
 `CONFIG_SCHED_BORE`, so the patch would apply but the feature would compile out.
